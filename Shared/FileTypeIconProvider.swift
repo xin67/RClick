@@ -127,7 +127,7 @@ final class FileTypeIconProvider: @unchecked Sendable {
 
     /// 从主 App Bundle 加载 PNG 图标（用户自定义图标）
     private func pngIcon(for name: String) -> NSImage? {
-        guard let appBundle = Bundle(identifier: "cn.wflixu.RClick"),
+        guard let appBundle = Bundle(identifier: "cn.starxin.RClick"),
               let image = appBundle.image(forResource: name) else {
             return nil
         }
@@ -138,37 +138,35 @@ final class FileTypeIconProvider: @unchecked Sendable {
 
 // MARK: - Menu Symbol Icon
 
-/// Finder renders these images across process boundaries. Cache explicit colors per
-/// appearance so repeated builds are cheap and switching appearance never reuses
-/// a symbol colored for the previous theme.
+/// Finder context-menu symbol icons.
+/// Uses template SF Symbols (`isTemplate = true`) so AppKit/Finder dynamically tints them
+/// for Light Mode, Dark Mode, Liquid Glass vibrancy, hover highlights, and high contrast.
 nonisolated enum MenuSymbolIcon {
     nonisolated private struct Key: Hashable {
         let name: String
         let pointSize: CGFloat?
-        let isDark: Bool
     }
 
     private static let lock = NSLock()
     nonisolated(unsafe) private static var cache: [Key: NSImage] = [:]
 
     static func image(named name: String, pointSize: CGFloat? = nil) -> NSImage? {
-        let isDark = (CFPreferencesCopyAppValue("AppleInterfaceStyle" as CFString, kCFPreferencesAnyApplication) as? String) == "Dark"
-        return image(named: name, pointSize: pointSize, isDark: isDark)
-    }
-
-    static func image(named name: String, pointSize: CGFloat?, isDark: Bool) -> NSImage? {
-        let key = Key(name: name, pointSize: pointSize, isDark: isDark)
+        let key = Key(name: name, pointSize: pointSize)
         lock.lock()
         defer { lock.unlock() }
         if let cached = cache[key] { return cached }
-        var config = NSImage.SymbolConfiguration(paletteColors: [isDark ? NSColor.white : NSColor.black])
-        if let pointSize {
-            config = config.applying(NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular))
-        }
+        let config = NSImage.SymbolConfiguration(pointSize: pointSize ?? 14, weight: .regular)
         guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(config) else { return nil }
+        image.isTemplate = true
         cache[key] = image
         return image
+    }
+
+    static func clearCache() {
+        lock.lock()
+        defer { lock.unlock() }
+        cache.removeAll()
     }
 }
 
@@ -183,6 +181,7 @@ extension NSImage {
              operation: .copy,
              fraction: 1)
         img.unlockFocus()
+        img.isTemplate = self.isTemplate
         return img
     }
 }
