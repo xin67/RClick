@@ -38,16 +38,14 @@ struct AppPresetsTests {
         #expect(resolved.first?.url == root)
     }
 
-    @Test func symbolsAreTemplateAndCached() throws {
+    @Test func symbolsRasterizePerAppearanceAndCache() throws {
         MenuSymbolIcon.clearCache()
-        let first = try #require(MenuSymbolIcon.image(named: "terminal", pointSize: 16))
-        #expect(first.isTemplate == true)
-        let second = try #require(MenuSymbolIcon.image(named: "terminal", pointSize: 16))
-        #expect(first === second)
-
-        for action in RCAction.all {
-            let icon = try #require(MenuSymbolIcon.image(named: action.icon))
-            #expect(icon.isTemplate == true)
-        }
+        let light = try #require(MenuSymbolIcon.image(named: "terminal", pointSize: 16, isDark: false))
+        #expect(light === MenuSymbolIcon.image(named: "terminal", pointSize: 16, isDark: false))
+        let dark = try #require(MenuSymbolIcon.image(named: "terminal", pointSize: 16, isDark: true))
+        #expect(light !== dark)
+        #expect(dark === MenuSymbolIcon.image(named: "terminal", pointSize: 16, isDark: true))
+        #expect(light.isTemplate == false)
+        #expect(dark.isTemplate == false)
     }
 }

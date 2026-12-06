@@ -105,6 +105,7 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
             queue: .main
         ) { _ in
             MenuSymbolIcon.clearCache()
+            FileTypeIconProvider.shared.clearCache()
         }
 
         // 启动心跳机制

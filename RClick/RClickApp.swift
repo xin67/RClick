@@ -76,6 +76,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     let messager = Messager.shared
     var showMenuBarExtra = UserDefaults.group.bool(forKey: Key.showMenuBarExtra)
     var settingsWindow: NSWindow!
+    private var appearanceObservation: NSKeyValueObservation?
 
     override init() {
         super.init()
@@ -124,6 +125,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 NotificationCenter.default.post(name: .openSettingsRequested, object: nil)
             }
         }
+
+        // 监听系统深浅色外观，实时同步给沙盒内的 FinderSync 扩展
+        startObservingSystemAppearance()
 
         // 监听菜单配置更新通知（设置页 toggle 动作时触发）
         NotificationCenter.default.addObserver(
@@ -228,8 +232,37 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        SharedAppearanceState.clear()
         messager.sendQuitNotification()
         logger.info("applicationWillTerminate")
+    }
+
+    private func startObservingSystemAppearance() {
+        syncSystemAppearanceToExtension()
+        appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in
+                self?.syncSystemAppearanceToExtension()
+            }
+        }
+        DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name("AppleInterfaceThemeChangedNotification"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.syncSystemAppearanceToExtension()
+            }
+        }
+    }
+
+    private func syncSystemAppearanceToExtension() {
+        let match = NSApp.effectiveAppearance.bestMatch(from: [
+            .darkAqua, .vibrantDark, .accessibilityHighContrastDarkAqua,
+            .aqua, .vibrantLight, .accessibilityHighContrastAqua,
+        ])
+        let isDark = (match == .darkAqua || match == .vibrantDark || match == .accessibilityHighContrastDarkAqua)
+        SharedAppearanceState.write(isDark: isDark)
+        MenuSymbolIcon.clearCache()
     }
 
     /// 迁移旧的"开机登录"设置。

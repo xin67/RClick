@@ -44,17 +44,36 @@ struct ParityFeaturesTests {
         ActionService(state: StubState(), permission: StubPermission(), confirmation: StubConfirmation())
     }
 
-    // MARK: - 1. Context Menu Icon Template Mode (Light/Dark Auto-Inversion)
+    // MARK: - 1. Context Menu Icon Explicit Appearance Rasterization (Strategy B)
 
-    @Test func allTopLevelMenuSymbolsAreTemplateImages() throws {
+    @Test func allTopLevelMenuSymbolsRenderWhiteInDarkAndBlackInLight() throws {
         MenuSymbolIcon.clearCache()
         for item in TopLevelMenuItemID.allCases {
-            let img = try #require(MenuSymbolIcon.image(named: item.symbolName), "Missing symbol \(item.symbolName)")
-            #expect(img.isTemplate == true, "Symbol \(item.symbolName) must be template")
+            let darkImg = try #require(MenuSymbolIcon.image(named: item.symbolName, pointSize: 15, isDark: true), "Missing dark symbol \(item.symbolName)")
+            let lightImg = try #require(MenuSymbolIcon.image(named: item.symbolName, pointSize: 15, isDark: false), "Missing light symbol \(item.symbolName)")
+            #expect(darkImg.isTemplate == false)
+            #expect(lightImg.isTemplate == false)
+            #expect(darkImg !== lightImg)
+
+            let darkRep = try #require(darkImg.representations.first as? NSBitmapImageRep)
+            let lightRep = try #require(lightImg.representations.first as? NSBitmapImageRep)
+            let darkMax = maxRGB(in: darkRep)
+            let lightMax = maxRGB(in: lightRep)
+            #expect(darkMax > 0.85, "Dark icon \(item.symbolName) should have bright white pixels, got \(darkMax)")
+            #expect(lightMax < 0.15, "Light icon \(item.symbolName) should have dark pixels, got \(lightMax)")
         }
-        let sample = try #require(MenuSymbolIcon.image(named: "doc.badge.plus", pointSize: 15))
-        let resized = sample.resized(to: NSSize(width: 16, height: 16))
-        #expect(resized.isTemplate == true)
+    }
+
+    private func maxRGB(in rep: NSBitmapImageRep) -> CGFloat {
+        var best: CGFloat = 0
+        for y in 0..<rep.pixelsHigh {
+            for x in 0..<rep.pixelsWide {
+                if let c = rep.colorAt(x: x, y: y), c.alphaComponent > 0.2 {
+                    best = max(best, c.redComponent, c.greenComponent, c.blueComponent)
+                }
+            }
+        }
+        return best
     }
 
     // MARK: - 2. Top-Level Menu Order & IPC Round-Trip
