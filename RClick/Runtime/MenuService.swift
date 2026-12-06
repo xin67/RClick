@@ -16,6 +16,10 @@ final class MenuService {
     /// 从 AppState 实时构建菜单配置
     func buildConfig(from state: AppState) -> MenuConfigPayload {
         menuVersion += 1
+        let needsDirs = state.showCommonDirs
+            || state.isTopLevelEnabled(.goTo)
+            || state.isTopLevelEnabled(.moveTo)
+            || state.isTopLevelEnabled(.copyTo)
         return MenuConfigPayload(
             version: menuVersion,
             actions: state.actions.filter(\.enabled).map { $0.toActionMenuItem() },
@@ -23,14 +27,19 @@ final class MenuService {
             newFiles: state.newFiles.filter(\.enabled).map {
                 NewFileMenuItem(id: $0.id, name: $0.displayName, ext: $0.ext, icon: $0.icon)
             },
-            commonDirs: state.showCommonDirs ? state.cdirs.map {
+            commonDirs: needsDirs ? state.cdirs.map {
                 CommonDirMenuItem(id: $0.id, name: $0.displayName, icon: $0.icon, url: $0.url.path)
             } : [],
             actionsCollapsed: state.foldActionsMenu,
             appsCollapsed: state.foldAppsMenu,
             newFilesCollapsed: state.foldNewFileMenu,
             commonDirsCollapsed: state.foldCommonDirMenu,
-            iconStyle: state.appIconStyle
+            iconStyle: state.appIconStyle,
+            topLevelMenu: state.topLevelMenu,
+            devTools: DevToolsCatalog.menuItems(from: state.devToolPreferences),
+            preferredTerminal: state.preferredTerminalRaw,
+            scopeMode: state.menuScopeModeRaw,
+            customScopePath: state.customScopePath
         )
     }
 }

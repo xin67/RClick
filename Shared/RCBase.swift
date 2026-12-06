@@ -247,45 +247,79 @@ struct NewFile: @MainActor RCBase {
 
 
 extension NewFile {
-    static let all: [NewFile] = [.txt, .md, .json, .docx, .pptx, .xlsx, .pages, .key, .numbers]
+    static let all: [NewFile] = [
+        // 办公文档 (matches iMenuX Screenshot 2 defaults)
+        .docx, .xlsx, .pptx, .pages, .numbers, .key, .wps, .et, .dps,
+        // 文本文档 (matches iMenuX Screenshot 3 defaults)
+        .txt, .md, .rtf,
+        // 编程语言
+        .py, .swift, .js, .ts, .c, .cpp, .java, .go, .rs, .sh,
+        // Web 开发
+        .html, .css, .vue, .jsx, .tsx,
+        // 数据配置
+        .json, .yaml, .toml, .xml, .csv, .ini, .env,
+    ]
 
-    // `id` 必须逐字对上 `NewFileTypeEntity.createDefaultFileTypes()`。
-    // 这几个字面量原本不传 id，于是全都取了 init 的默认值 `UUID()`——「恢复默认」
-    // 写回数据库的就是一排随机 id，和种子数据对不上，`displayName` 查译文也就没了依据。
-    //
-    // icon 字段为 SF Symbol 名称，作为 NSWorkspace 获取失败时的 fallback
-    static let json = NewFile(ext: ".json", name: "JSON", enabled: false, idx: 0, icon: "curlybraces", id: "json")
-    static let txt = NewFile(ext: ".txt", name: "TXT", idx: 1, icon: "doc.text", id: "txt")
-    static let md = NewFile(ext: ".md", name: "Markdown", idx: 2, icon: "doc.richtext", id: "md")
-    static let docx = NewFile(ext: ".docx", name: "DOCX", idx: 3, icon: "doc.richtext.fill", id: "docx")
-    static let pptx = NewFile(ext: ".pptx", name: "PPTX", idx: 4, icon: "rectangle.on.rectangle.fill", id: "pptx")
-    static let xlsx = NewFile(ext: ".xlsx", name: "XLSX", idx: 5, icon: "tablecells", id: "xlsx")
-    static let pages = NewFile(ext: ".pages", name: "Pages", idx: 6, icon: "doc.richtext", id: "pages")
-    static let key = NewFile(ext: ".key", name: "Keynote", idx: 7, icon: "rectangle.on.rectangle", id: "key")
-    static let numbers = NewFile(ext: ".numbers", name: "Numbers", idx: 8, icon: "tablecells", id: "numbers")
+    // Office
+    static let docx = NewFile(ext: ".docx", name: "Word 文档", enabled: true, idx: 0, icon: "doc.richtext", id: "docx")
+    static let xlsx = NewFile(ext: ".xlsx", name: "Excel 表格", enabled: true, idx: 1, icon: "tablecells", id: "xlsx")
+    static let pptx = NewFile(ext: ".pptx", name: "PowerPoint 演示", enabled: true, idx: 2, icon: "rectangle.on.rectangle", id: "pptx")
+    static let pages = NewFile(ext: ".pages", name: "Pages 文稿", enabled: false, idx: 3, icon: "doc.richtext", id: "pages")
+    static let numbers = NewFile(ext: ".numbers", name: "Numbers 表格", enabled: false, idx: 4, icon: "tablecells", id: "numbers")
+    static let key = NewFile(ext: ".key", name: "Keynote 演示", enabled: false, idx: 5, icon: "rectangle.on.rectangle", id: "key")
+    static let wps = NewFile(ext: ".wps", name: "WPS 文字", enabled: true, idx: 6, icon: "doc.text", id: "wps")
+    static let et = NewFile(ext: ".et", name: "WPS 表格", enabled: true, idx: 7, icon: "tablecells", id: "et")
+    static let dps = NewFile(ext: ".dps", name: "WPS 演示", enabled: true, idx: 8, icon: "rectangle.on.rectangle", id: "dps")
+
+    // Text
+    static let txt = NewFile(ext: ".txt", name: "纯文本", enabled: true, idx: 9, icon: "doc.text", id: "txt")
+    static let md = NewFile(ext: ".md", name: "Markdown", enabled: true, idx: 10, icon: "doc.richtext", id: "md")
+    static let rtf = NewFile(ext: ".rtf", name: "富文本", enabled: false, idx: 11, icon: "doc.plaintext", id: "rtf")
+
+    // Programming
+    static let py = NewFile(ext: ".py", name: "Python", enabled: false, idx: 12, icon: "chevron.left.forwardslash.chevron.right", id: "py")
+    static let swift = NewFile(ext: ".swift", name: "Swift", enabled: false, idx: 13, icon: "swift", id: "swift")
+    static let js = NewFile(ext: ".js", name: "JavaScript", enabled: false, idx: 14, icon: "chevron.left.forwardslash.chevron.right", id: "js")
+    static let ts = NewFile(ext: ".ts", name: "TypeScript", enabled: false, idx: 15, icon: "chevron.left.forwardslash.chevron.right", id: "ts")
+    static let c = NewFile(ext: ".c", name: "C", enabled: false, idx: 16, icon: "chevron.left.forwardslash.chevron.right", id: "c")
+    static let cpp = NewFile(ext: ".cpp", name: "C++", enabled: false, idx: 17, icon: "chevron.left.forwardslash.chevron.right", id: "cpp")
+    static let java = NewFile(ext: ".java", name: "Java", enabled: false, idx: 18, icon: "chevron.left.forwardslash.chevron.right", id: "java")
+    static let go = NewFile(ext: ".go", name: "Go", enabled: false, idx: 19, icon: "chevron.left.forwardslash.chevron.right", id: "go")
+    static let rs = NewFile(ext: ".rs", name: "Rust", enabled: false, idx: 20, icon: "chevron.left.forwardslash.chevron.right", id: "rs")
+    static let sh = NewFile(ext: ".sh", name: "Shell Script", enabled: false, idx: 21, icon: "terminal", id: "sh")
+
+    // Web
+    static let html = NewFile(ext: ".html", name: "HTML", enabled: false, idx: 22, icon: "globe", id: "html")
+    static let css = NewFile(ext: ".css", name: "CSS", enabled: false, idx: 23, icon: "paintbrush", id: "css")
+    static let vue = NewFile(ext: ".vue", name: "Vue", enabled: false, idx: 24, icon: "globe", id: "vue")
+    static let jsx = NewFile(ext: ".jsx", name: "JSX", enabled: false, idx: 25, icon: "globe", id: "jsx")
+    static let tsx = NewFile(ext: ".tsx", name: "TSX", enabled: false, idx: 26, icon: "globe", id: "tsx")
+
+    // Data & Config
+    static let json = NewFile(ext: ".json", name: "JSON", enabled: false, idx: 27, icon: "curlybraces", id: "json")
+    static let yaml = NewFile(ext: ".yaml", name: "YAML", enabled: false, idx: 28, icon: "list.bullet.indent", id: "yaml")
+    static let toml = NewFile(ext: ".toml", name: "TOML", enabled: false, idx: 29, icon: "gearshape", id: "toml")
+    static let xml = NewFile(ext: ".xml", name: "XML", enabled: false, idx: 30, icon: "chevron.left.forwardslash.chevron.right", id: "xml")
+    static let csv = NewFile(ext: ".csv", name: "CSV", enabled: false, idx: 31, icon: "tablecells", id: "csv")
+    static let ini = NewFile(ext: ".ini", name: "INI", enabled: false, idx: 32, icon: "slider.horizontal.3", id: "ini")
+    static let env = NewFile(ext: ".env", name: "ENV", enabled: false, idx: 33, icon: "key", id: "env")
 }
 
 extension NewFile {
-    /// 本地化显示名称。
-    ///
-    /// 内置类型按 id 取译文；用户自己添加的类型走 `name`，用户填的名字不该被翻译。
-    /// 和 `RCAction.displayName`、`CommonDir.displayName` 是同一个模式——NewFile
-    /// 此前是唯一没有这个属性的模型，所以「新建文件」子菜单在每个语言下都是英文原文。
-    ///
-    /// JSON / TXT / Markdown / Pages / Keynote / Numbers 刻意不进字符串目录：它们是
-    /// 格式缩写和 Apple 产品名，各语言都不翻译，`localized` 查不到就回落到 key 本身，
-    /// 正好是想要的显示文本。只有三个 Office 格式有各语言通用的描述性叫法。
     var displayName: String {
         switch id {
-        case "json": return AppLocalization.localized("JSON")
-        case "txt": return AppLocalization.localized("TXT")
-        case "md": return AppLocalization.localized("Markdown")
-        case "docx": return AppLocalization.localized("DOCX")
-        case "pptx": return AppLocalization.localized("PPTX")
-        case "xlsx": return AppLocalization.localized("XLSX")
-        case "pages": return AppLocalization.localized("Pages")
-        case "key": return AppLocalization.localized("Keynote")
-        case "numbers": return AppLocalization.localized("Numbers")
+        case "docx": return AppLanguageHelper.text(zh: "Word 文档", en: "Word Document")
+        case "xlsx": return AppLanguageHelper.text(zh: "Excel 表格", en: "Excel Spreadsheet")
+        case "pptx": return AppLanguageHelper.text(zh: "PowerPoint 演示", en: "PowerPoint Presentation")
+        case "pages": return AppLanguageHelper.text(zh: "Pages 文稿", en: "Pages Document")
+        case "numbers": return AppLanguageHelper.text(zh: "Numbers 表格", en: "Numbers Spreadsheet")
+        case "key": return AppLanguageHelper.text(zh: "Keynote 演示", en: "Keynote Presentation")
+        case "wps": return AppLanguageHelper.text(zh: "WPS 文字", en: "WPS Writer")
+        case "et": return AppLanguageHelper.text(zh: "WPS 表格", en: "WPS Spreadsheets")
+        case "dps": return AppLanguageHelper.text(zh: "WPS 演示", en: "WPS Presentation")
+        case "txt": return AppLanguageHelper.text(zh: "纯文本", en: "Plain Text")
+        case "md": return "Markdown"
+        case "rtf": return AppLanguageHelper.text(zh: "富文本", en: "Rich Text")
         default: return name
         }
     }

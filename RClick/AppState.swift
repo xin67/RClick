@@ -25,8 +25,36 @@ class AppState: ObservableObject, ActionStateProviding {
     @Published var newFiles: [NewFile] = []
     @Published var cdirs: [CommonDir] = []
     @Published var inExt: Bool
+    @Published var topLevelMenu: [TopLevelMenuEntry] = TopLevelMenuEntry.defaults
+    @Published var devToolPreferences: [DevToolPreference] = DevToolsCatalog.defaultPreferences()
 
     let bookmarkManager = BookmarkManager()
+
+    @AppStorage("menuScopeMode", store: .group) var menuScopeModeRaw: String = MenuScopeMode.homeOnly.rawValue
+    @AppStorage("customScopePath", store: .group) var customScopePath: String = FileManager.default.homeDirectoryForCurrentUser.path
+    @AppStorage("preferredTerminal", store: .group) var preferredTerminalRaw: String = TerminalOption.terminal.rawValue
+    @AppStorage("playSuccessSound", store: .group) var playSuccessSound: Bool = true
+    @AppStorage("autoOpenCreatedFile", store: .group) var autoOpenCreatedFile: Bool = false
+    @AppStorage("appLanguage", store: .group) var appLanguage: String = "system"
+
+    var menuScopeMode: MenuScopeMode {
+        get { MenuScopeMode(rawValue: menuScopeModeRaw) ?? .homeOnly }
+        set {
+            menuScopeModeRaw = newValue.rawValue
+            notifyMenuConfigChanged()
+        }
+    }
+
+    var preferredTerminal: TerminalOption {
+        get { TerminalOption(rawValue: preferredTerminalRaw) ?? .terminal }
+        set {
+            preferredTerminalRaw = newValue.rawValue
+            notifyMenuConfigChanged()
+        }
+    }
+
+    private static let topLevelMenuStorageKey = "topLevelMenuOrder_v1"
+    private static let devToolsStorageKey = "devToolPreferences_v1"
 
     // 折叠开关状态 - 每个分类独立控制
     //
@@ -84,11 +112,100 @@ class AppState: ObservableObject, ActionStateProviding {
         // Before anything reads the switches above.
         Self.migrateLayoutToggles(from: .standard, to: .group)
         self.inExt = inExt
+        self.topLevelMenu = Self.loadTopLevelMenu()
+        self.devToolPreferences = Self.loadDevToolPreferences()
         Task { @MainActor in
             logger.debug("start load")
             refresh()
             bookmarkManager.restoreBookmarks(context: configService.modelContext)
         }
+    }
+
+    // MARK: - Unified Top-Level Menu Order
+
+    private static func loadTopLevelMenu() -> [TopLevelMenuEntry] {
+        guard let data = UserDefaults.group.data(forKey: topLevelMenuStorageKey),
+              let decoded = try? JSONDecoder().decode([TopLevelMenuEntry].self, from: data)
+        else { return TopLevelMenuEntry.defaults }
+        return TopLevelMenuEntry.normalized(decoded)
+    }
+
+    private func saveTopLevelMenu() {
+        if let data = try? JSONEncoder().encode(topLevelMenu) {
+            UserDefaults.group.set(data, forKey: Self.topLevelMenuStorageKey)
+        }
+        notifyMenuConfigChanged()
+    }
+
+    func isTopLevelEnabled(_ id: TopLevelMenuItemID) -> Bool {
+        topLevelMenu.first(where: { $0.id == id })?.enabled ?? id.defaultEnabled
+    }
+
+    func setTopLevelEnabled(_ id: TopLevelMenuItemID, enabled: Bool) {
+        if let idx = topLevelMenu.firstIndex(where: { $0.id == id }) {
+            topLevelMenu[idx].enabled = enabled
+            saveTopLevelMenu()
+        }
+    }
+
+    func moveTopLevelMenu(from source: IndexSet, to destination: Int) {
+        topLevelMenu.move(fromOffsets: source, toOffset: destination)
+        saveTopLevelMenu()
+    }
+
+    func resetTopLevelMenu() {
+        topLevelMenu = TopLevelMenuEntry.defaults
+        saveTopLevelMenu()
+    }
+
+    // MARK: - Developer Tools Preferences
+
+    private static func loadDevToolPreferences() -> [DevToolPreference] {
+        guard let data = UserDefaults.group.data(forKey: devToolsStorageKey),
+              let decoded = try? JSONDecoder().decode([DevToolPreference].self, from: data)
+        else { return DevToolsCatalog.defaultPreferences() }
+        return DevToolsCatalog.normalized(decoded)
+    }
+
+    private func saveDevToolPreferences() {
+        if let data = try? JSONEncoder().encode(devToolPreferences) {
+            UserDefaults.group.set(data, forKey: Self.devToolsStorageKey)
+        }
+        notifyMenuConfigChanged()
+    }
+
+    func isDevToolEnabled(_ id: String) -> Bool {
+        devToolPreferences.first(where: { $0.id == id })?.enabled ?? true
+    }
+
+    func setDevToolEnabled(_ id: String, enabled: Bool) {
+        if let idx = devToolPreferences.firstIndex(where: { $0.id == id }) {
+            devToolPreferences[idx].enabled = enabled
+            saveDevToolPreferences()
+        }
+    }
+
+    func setAllDevToolsEnabled(_ enabled: Bool) {
+        devToolPreferences = devToolPreferences.map {
+            DevToolPreference(id: $0.id, enabled: enabled)
+        }
+        saveDevToolPreferences()
+    }
+
+    func moveInstalledDevTools(installedIDs: [String], from source: IndexSet, to destination: Int) {
+        var reorderedInstalled = installedIDs
+        reorderedInstalled.move(fromOffsets: source, toOffset: destination)
+        let installedSet = Set(reorderedInstalled)
+        let enabledMap = Dictionary(uniqueKeysWithValues: devToolPreferences.map { ($0.id, $0.enabled) })
+        let nonInstalled = devToolPreferences.filter { !installedSet.contains($0.id) }
+        devToolPreferences = reorderedInstalled.map {
+            DevToolPreference(id: $0, enabled: enabledMap[$0] ?? true)
+        } + nonInstalled
+        saveDevToolPreferences()
+    }
+
+    func notifyMenuConfigChanged() {
+        NotificationCenter.default.post(name: .menuConfigShouldUpdate, object: nil)
     }
 
     // MARK: - Apps

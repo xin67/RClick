@@ -33,6 +33,20 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
     /// 图标内存缓存，避免每次构建菜单都重新创建 NSImage
     private var iconCache: [String: NSImage] = [:]
 
+    /// 菜单项 tag → 分发动作映射（每次 buildMenu 重建，避免依赖 XPC 不保留的 representedObject）
+    private enum MenuDispatchTarget {
+        case topLevelAction(id: String, extraParam: String?)
+        case devTool(id: String)
+        case app(AppMenuItem)
+        case newFile(NewFileMenuItem)
+        case commonDir(CommonDirMenuItem)
+    }
+    private var dispatchMap: [Int: MenuDispatchTarget] = [:]
+    private var nextTag: Int = 10000
+
+    /// 当前已应用的监听范围，避免重复重置 directoryURLs
+    private var appliedScopeSignature: String?
+
     /// 文件类型图标提供者
     private let iconProvider = FileTypeIconProvider.shared
 
@@ -84,6 +98,15 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
         // 注册消息处理器
         setupMessageHandlers()
 
+        // 注册系统外观变化通知，及时清理符号缓存
+        DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name("AppleInterfaceThemeChangedNotification"),
+            object: nil,
+            queue: .main
+        ) { _ in
+            MenuSymbolIcon.clearCache()
+        }
+
         // 启动心跳机制
         startHeartbeat()
 
@@ -101,13 +124,45 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
     /// extension cannot read a volume root (`/Volumes` is readable, `/Volumes/<a
     /// volume>` is not), so it cannot discover the volume's contents to observe
     /// anything narrower. See specs/external-volumes-observation.md.
+    private func realHomeDirectoryPath() -> String {
+        if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir {
+            return String(cString: dir)
+        }
+        return NSHomeDirectory()
+    }
+
     private func setupObservingDirectories() {
-        // Finder Sync requires an initial set during extension startup.
-        FIFinderSyncController.default().directoryURLs = [URL(fileURLWithPath: "/")]
-        Task { @MainActor [weak self] in
-            self?.volumeObserver = MountedVolumeObserver { directories in
-                FIFinderSyncController.default().directoryURLs = directories
-                logger.info("Observing \(directories.count) filesystem roots")
+        let suite = UserDefaults(suiteName: SharedAppGroup.identifier)
+        let savedMode = suite?.string(forKey: "menuScopeMode") ?? MenuScopeMode.homeOnly.rawValue
+        let savedCustom = suite?.string(forKey: "customScopePath") ?? realHomeDirectoryPath()
+        applyObservingScope(modeRaw: savedMode, customPath: savedCustom)
+    }
+
+    private func applyObservingScope(modeRaw: String?, customPath: String?) {
+        let mode = MenuScopeMode(rawValue: modeRaw ?? "") ?? .homeOnly
+        let resolvedCustom = (customPath?.isEmpty == false ? customPath! : realHomeDirectoryPath())
+        let signature = "\(mode.rawValue)|\(resolvedCustom)"
+        guard appliedScopeSignature != signature else { return }
+        appliedScopeSignature = signature
+
+        switch mode {
+        case .homeOnly:
+            volumeObserver = nil
+            let homeURL = URL(fileURLWithPath: realHomeDirectoryPath(), isDirectory: true)
+            FIFinderSyncController.default().directoryURLs = [homeURL]
+            logger.info("Observing home directory only: \(homeURL.path, privacy: .public)")
+        case .customFolder:
+            volumeObserver = nil
+            let folderURL = URL(fileURLWithPath: resolvedCustom, isDirectory: true)
+            FIFinderSyncController.default().directoryURLs = [folderURL]
+            logger.info("Observing custom folder: \(folderURL.path, privacy: .public)")
+        case .allVolumes:
+            FIFinderSyncController.default().directoryURLs = [URL(fileURLWithPath: "/")]
+            Task { @MainActor [weak self] in
+                self?.volumeObserver = MountedVolumeObserver { directories in
+                    FIFinderSyncController.default().directoryURLs = directories
+                    logger.info("Observing \(directories.count) filesystem roots")
+                }
             }
         }
     }
@@ -230,6 +285,7 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
             }
         }
         cachedMenuConfig = config
+        applyObservingScope(modeRaw: config.scopeMode, customPath: config.customScopePath)
         preloadIcons(for: config)
         logger.debug("Menu config cached: version=\(config.version), actions=\(config.actions.count), apps=\(config.apps.count)")
     }
@@ -244,7 +300,7 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
     /// 线程安全：iconCache 只在主线程读写，后台先把结果装进局部字典，回主线程
     /// 合并，无数据竞争。NSWorkspace.icon(forFile:) 官方文档标注为线程安全。
     private func preloadIcons(for config: MenuConfigPayload) {
-        let apps = config.apps
+        let apps = config.apps + (config.devTools ?? [])
         let newFiles = config.newFiles
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var warmed: [String: NSImage] = [:]
@@ -443,6 +499,18 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
             return menu
         }
 
+        // 重置本次菜单的 tag 映射
+        dispatchMap.removeAll()
+        nextTag = 10000
+
+        // 优先使用 iMenuX 风格统一顶级菜单排序
+        if let topLevelMenu = config.topLevelMenu, !topLevelMenu.isEmpty {
+            buildUnifiedMenu(into: menu, entries: topLevelMenu, config: config, offline: offline)
+            appendOfflineHint(menu, offline: offline)
+            return menu
+        }
+
+        // 旧版兼容路径
         // 构建动作菜单
         if !config.actions.isEmpty {
             if config.actionsCollapsed {
@@ -538,6 +606,383 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
 
         appendOfflineHint(menu, offline: offline)
         return menu
+    }
+
+    // MARK: - Unified iMenuX-style Top-Level Menu Builder
+
+    private func registerDispatch(_ target: MenuDispatchTarget) -> Int {
+        let tag = nextTag
+        nextTag += 1
+        dispatchMap[tag] = target
+        return tag
+    }
+
+    private func makeDispatchedItem(
+        title: String,
+        symbol: String? = nil,
+        image: NSImage? = nil,
+        target: MenuDispatchTarget,
+        enabled: Bool = true
+    ) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(handleDispatchedClick(_:)), keyEquivalent: "")
+        item.tag = registerDispatch(target)
+        item.target = self
+        if let image {
+            item.image = image
+        } else if let symbol {
+            item.image = templateSymbol(symbol)
+        }
+        item.isEnabled = enabled
+        return item
+    }
+
+    private func buildUnifiedMenu(
+        into menu: NSMenu,
+        entries: [TopLevelMenuEntry],
+        config: MenuConfigPayload,
+        offline: Bool
+    ) {
+        let selectedItems = FIFinderSyncController.default().selectedItemURLs() ?? []
+        let selectedPaths = selectedItems.map { $0.path }
+        let hasSelection = !selectedPaths.isEmpty && currentMenuKind == .contextualMenuForItems
+        let imageSelection = selectedPaths.filter { ImageConvertFormat.isImageFile(path: $0) }
+        let isSingleImage = selectedPaths.count == 1 && imageSelection.count == 1
+        let allZip = hasSelection && selectedPaths.allSatisfy { ImageConvertFormat.isArchiveFile(path: $0) }
+        let cutPaths = CutClipboard.getPaths()
+
+        for entry in entries where entry.enabled {
+            switch entry.id {
+            case .newFile:
+                guard !config.newFiles.isEmpty else { continue }
+                let title = entry.id.localizedTitle
+                let sub = NSMenu(title: title)
+                sub.autoenablesItems = false
+                for nf in config.newFiles {
+                    sub.addItem(makeNewFileItem(nf))
+                }
+                let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                parent.submenu = sub
+                parent.image = templateSymbol(entry.id.symbolName)
+                menu.addItem(parent)
+
+            case .moveTo:
+                guard hasSelection else { continue }
+                let title = entry.id.localizedTitle
+                let sub = NSMenu(title: title)
+                sub.autoenablesItems = false
+                for dir in config.commonDirs {
+                    let item = makeDispatchedItem(
+                        title: dir.name,
+                        symbol: dir.icon,
+                        target: .topLevelAction(id: TopLevelMenuItemID.moveTo.rawValue, extraParam: dir.url),
+                        enabled: !offline
+                    )
+                    sub.addItem(item)
+                }
+                if !config.commonDirs.isEmpty {
+                    sub.addItem(NSMenuItem.separator())
+                }
+                sub.addItem(makeDispatchedItem(
+                    title: AppLanguageHelper.text(zh: "选择其他位置…", en: "Choose Location…"),
+                    symbol: "folder.badge.plus",
+                    target: .topLevelAction(id: TopLevelMenuItemID.moveTo.rawValue, extraParam: "__pick__"),
+                    enabled: !offline
+                ))
+                let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                parent.submenu = sub
+                parent.image = templateSymbol(entry.id.symbolName)
+                menu.addItem(parent)
+
+            case .copyTo:
+                guard hasSelection else { continue }
+                let title = entry.id.localizedTitle
+                let sub = NSMenu(title: title)
+                sub.autoenablesItems = false
+                for dir in config.commonDirs {
+                    let item = makeDispatchedItem(
+                        title: dir.name,
+                        symbol: dir.icon,
+                        target: .topLevelAction(id: TopLevelMenuItemID.copyTo.rawValue, extraParam: dir.url),
+                        enabled: !offline
+                    )
+                    sub.addItem(item)
+                }
+                if !config.commonDirs.isEmpty {
+                    sub.addItem(NSMenuItem.separator())
+                }
+                sub.addItem(makeDispatchedItem(
+                    title: AppLanguageHelper.text(zh: "选择其他位置…", en: "Choose Location…"),
+                    symbol: "folder.badge.plus",
+                    target: .topLevelAction(id: TopLevelMenuItemID.copyTo.rawValue, extraParam: "__pick__"),
+                    enabled: !offline
+                ))
+                let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                parent.submenu = sub
+                parent.image = templateSymbol(entry.id.symbolName)
+                menu.addItem(parent)
+
+            case .copyPath:
+                menu.addItem(makeDispatchedItem(
+                    title: entry.id.localizedTitle,
+                    symbol: entry.id.symbolName,
+                    target: .topLevelAction(id: TopLevelMenuItemID.copyPath.rawValue, extraParam: nil),
+                    enabled: true
+                ))
+
+            case .copyFileName:
+                guard hasSelection else { continue }
+                menu.addItem(makeDispatchedItem(
+                    title: entry.id.localizedTitle,
+                    symbol: entry.id.symbolName,
+                    target: .topLevelAction(id: TopLevelMenuItemID.copyFileName.rawValue, extraParam: nil),
+                    enabled: true
+                ))
+
+            case .goTo:
+                guard !config.commonDirs.isEmpty else { continue }
+                let title = entry.id.localizedTitle
+                let sub = NSMenu(title: title)
+                sub.autoenablesItems = false
+                for dir in config.commonDirs {
+                    sub.addItem(makeCommonDirItem(dir))
+                }
+                let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                parent.submenu = sub
+                parent.image = templateSymbol(entry.id.symbolName)
+                menu.addItem(parent)
+
+            case .openApp:
+                let visibleApps = config.apps.filter { $0.isVisible(for: getTriggerForMenuKind()) }
+                guard !visibleApps.isEmpty else { continue }
+                let title = entry.id.localizedTitle
+                let sub = NSMenu(title: title)
+                sub.autoenablesItems = false
+                for app in visibleApps {
+                    sub.addItem(makeAppItem(app))
+                }
+                let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                parent.submenu = sub
+                parent.image = templateSymbol(entry.id.symbolName)
+                menu.addItem(parent)
+
+            case .archive:
+                guard hasSelection else { continue }
+                let title = allZip
+                    ? AppLanguageHelper.text(zh: "解压到当前目录", en: "Extract Here")
+                    : AppLanguageHelper.text(zh: "压缩为 ZIP", en: "Compress to ZIP")
+                menu.addItem(makeDispatchedItem(
+                    title: title,
+                    symbol: entry.id.symbolName,
+                    target: .topLevelAction(id: TopLevelMenuItemID.archive.rawValue, extraParam: allZip ? "extract" : "compress"),
+                    enabled: !offline
+                ))
+
+            case .airdrop:
+                guard hasSelection else { continue }
+                menu.addItem(makeDispatchedItem(
+                    title: entry.id.localizedTitle,
+                    symbol: entry.id.symbolName,
+                    target: .topLevelAction(id: TopLevelMenuItemID.airdrop.rawValue, extraParam: nil),
+                    enabled: !offline
+                ))
+
+            case .sendAliasDesktop:
+                guard hasSelection else { continue }
+                menu.addItem(makeDispatchedItem(
+                    title: entry.id.localizedTitle,
+                    symbol: entry.id.symbolName,
+                    target: .topLevelAction(id: TopLevelMenuItemID.sendAliasDesktop.rawValue, extraParam: nil),
+                    enabled: !offline
+                ))
+
+            case .setWallpaper:
+                guard isSingleImage else { continue }
+                menu.addItem(makeDispatchedItem(
+                    title: entry.id.localizedTitle,
+                    symbol: entry.id.symbolName,
+                    target: .topLevelAction(id: TopLevelMenuItemID.setWallpaper.rawValue, extraParam: nil),
+                    enabled: !offline
+                ))
+
+            case .deleteDirect:
+                guard hasSelection else { continue }
+                let baseTitle = entry.id.localizedTitle
+                let title = menuOptionPressed
+                    ? "\(baseTitle) (\(AppLanguageHelper.text(zh: "跳过确认", en: "skip confirmation")))"
+                    : baseTitle
+                menu.addItem(makeDispatchedItem(
+                    title: title,
+                    symbol: entry.id.symbolName,
+                    target: .topLevelAction(id: TopLevelMenuItemID.deleteDirect.rawValue, extraParam: nil),
+                    enabled: !offline
+                ))
+
+            case .openTerminal:
+                menu.addItem(makeDispatchedItem(
+                    title: entry.id.localizedTitle,
+                    symbol: entry.id.symbolName,
+                    target: .topLevelAction(id: TopLevelMenuItemID.openTerminal.rawValue, extraParam: config.preferredTerminal),
+                    enabled: !offline
+                ))
+
+            case .cutPaste:
+                if hasSelection {
+                    menu.addItem(makeDispatchedItem(
+                        title: AppLanguageHelper.text(zh: "剪切", en: "Cut"),
+                        symbol: "scissors",
+                        target: .topLevelAction(id: "cut", extraParam: nil),
+                        enabled: true
+                    ))
+                }
+                if !cutPaths.isEmpty {
+                    let pasteTitle = AppLanguageHelper.text(
+                        zh: "粘贴到此处 (\(cutPaths.count) 项)",
+                        en: "Paste Here (\(cutPaths.count))"
+                    )
+                    menu.addItem(makeDispatchedItem(
+                        title: pasteTitle,
+                        symbol: "doc.on.clipboard",
+                        target: .topLevelAction(id: "paste", extraParam: nil),
+                        enabled: !offline
+                    ))
+                }
+
+            case .convertImage:
+                guard !imageSelection.isEmpty else { continue }
+                let title = entry.id.localizedTitle
+                let sub = NSMenu(title: title)
+                sub.autoenablesItems = false
+                for format in ImageConvertFormat.allCases {
+                    sub.addItem(makeDispatchedItem(
+                        title: format.displayName,
+                        symbol: "photo",
+                        target: .topLevelAction(id: TopLevelMenuItemID.convertImage.rawValue, extraParam: format.rawValue),
+                        enabled: !offline
+                    ))
+                }
+                let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                parent.submenu = sub
+                parent.image = templateSymbol(entry.id.symbolName)
+                menu.addItem(parent)
+
+            case .devTools:
+                let tools = config.devTools ?? []
+                guard !tools.isEmpty else { continue }
+                let title = entry.id.localizedTitle
+                let sub = NSMenu(title: title)
+                sub.autoenablesItems = false
+                for tool in tools {
+                    let appIcon = cachedOriginalAppIcon(app: tool)
+                    sub.addItem(makeDispatchedItem(
+                        title: tool.name,
+                        image: appIcon,
+                        target: .devTool(id: tool.id),
+                        enabled: !offline
+                    ))
+                }
+                let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                parent.submenu = sub
+                parent.image = templateSymbol(entry.id.symbolName)
+                menu.addItem(parent)
+            }
+        }
+    }
+
+    @objc private func handleDispatchedClick(_ sender: NSMenuItem) {
+        guard let target = dispatchMap[sender.tag] else {
+            logger.warning("Dispatched menu item not found for tag: \(sender.tag)")
+            return
+        }
+
+        let selectedItems = FIFinderSyncController.default().selectedItemURLs() ?? []
+        var itemPaths = selectedItems.map { $0.path }
+        let containerPath = FIFinderSyncController.default().targetedURL()?.path
+
+        switch target {
+        case .topLevelAction(let actionId, let extraParam):
+            // Fast-path local actions (zero IPC, work even when host app is offline)
+            if actionId == TopLevelMenuItemID.copyPath.rawValue {
+                let paths = itemPaths.isEmpty ? (containerPath.map { [$0] } ?? []) : itemPaths
+                Clipboard.copyPaths(paths)
+                playLocalFeedbackSoundIfEnabled()
+                return
+            }
+            if actionId == TopLevelMenuItemID.copyFileName.rawValue {
+                let paths = itemPaths.isEmpty ? (containerPath.map { [$0] } ?? []) : itemPaths
+                Clipboard.copyFileNames(paths)
+                playLocalFeedbackSoundIfEnabled()
+                return
+            }
+            if actionId == "cut" {
+                if !itemPaths.isEmpty {
+                    CutClipboard.setPaths(itemPaths)
+                    playLocalFeedbackSoundIfEnabled()
+                }
+                return
+            }
+
+            if actionId == "paste" || actionId == TopLevelMenuItemID.openTerminal.rawValue {
+                if itemPaths.isEmpty, let containerPath {
+                    itemPaths = [containerPath]
+                }
+            }
+
+            let event = ClickEventPayload(
+                itemId: actionId,
+                itemType: .action,
+                target: itemPaths,
+                trigger: getTriggerForMenuKind(),
+                optionKeyPressed: menuOptionPressed,
+                extraParam: extraParam
+            )
+            sendClickEvent(event)
+
+        case .devTool(let toolId):
+            if itemPaths.isEmpty, let containerPath {
+                itemPaths = [containerPath]
+            }
+            let event = ClickEventPayload(
+                itemId: toolId,
+                itemType: .devTool,
+                target: itemPaths,
+                trigger: getTriggerForMenuKind()
+            )
+            sendClickEvent(event)
+
+        case .app(let app):
+            if itemPaths.isEmpty, let containerPath {
+                itemPaths = [containerPath]
+            }
+            sendClickEvent(ClickEventPayload(
+                itemId: app.id,
+                itemType: .app,
+                target: itemPaths,
+                trigger: getTriggerForMenuKind()
+            ))
+
+        case .newFile(let nf):
+            sendClickEvent(ClickEventPayload(
+                itemId: nf.id,
+                itemType: .newFile,
+                target: newFileTargetPaths(),
+                trigger: getTriggerForMenuKind()
+            ))
+
+        case .commonDir(let dir):
+            sendClickEvent(ClickEventPayload(
+                itemId: dir.id,
+                itemType: .commonDir,
+                target: dir.url.map { [$0] } ?? [],
+                trigger: getTriggerForMenuKind()
+            ))
+        }
+    }
+
+    private func playLocalFeedbackSoundIfEnabled() {
+        let suite = UserDefaults(suiteName: SharedAppGroup.identifier)
+        let enabled = suite?.object(forKey: "playSuccessSound") as? Bool ?? true
+        guard enabled else { return }
+        NSSound(named: NSSound.Name("Pop"))?.play()
     }
 
     /// 主程序离线时在菜单尾部追加持灰说明（快链路项不受影响，仍可点击）。

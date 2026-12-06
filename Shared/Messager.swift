@@ -59,6 +59,16 @@ struct MenuConfigPayload: Codable {
     let commonDirsCollapsed: Bool
     /// 应用图标样式：0=无图标 1=简单图标（单色 template） 2=原始图标（默认）
     let iconStyle: Int
+    /// 统一顶级右键菜单顺序及启用状态（iMenuX 风格；nil 时回落旧版分区布局）
+    let topLevelMenu: [TopLevelMenuEntry]?
+    /// 已启用且已安装的开发者工具列表
+    let devTools: [AppMenuItem]?
+    /// 首选终端 Bundle ID
+    let preferredTerminal: String?
+    /// 生效范围模式
+    let scopeMode: String?
+    /// 自定义生效范围路径
+    let customScopePath: String?
 
     init(
         version: Int = 1,
@@ -70,7 +80,12 @@ struct MenuConfigPayload: Codable {
         appsCollapsed: Bool = false,
         newFilesCollapsed: Bool = true,
         commonDirsCollapsed: Bool = true,
-        iconStyle: Int = RCAppIconStyle.simple.rawValue
+        iconStyle: Int = RCAppIconStyle.simple.rawValue,
+        topLevelMenu: [TopLevelMenuEntry]? = nil,
+        devTools: [AppMenuItem]? = nil,
+        preferredTerminal: String? = nil,
+        scopeMode: String? = nil,
+        customScopePath: String? = nil
     ) {
         self.version = version
         self.actions = actions
@@ -82,12 +97,17 @@ struct MenuConfigPayload: Codable {
         self.newFilesCollapsed = newFilesCollapsed
         self.commonDirsCollapsed = commonDirsCollapsed
         self.iconStyle = iconStyle
+        self.topLevelMenu = topLevelMenu
+        self.devTools = devTools
+        self.preferredTerminal = preferredTerminal
+        self.scopeMode = scopeMode
+        self.customScopePath = customScopePath
     }
 
     private enum CodingKeys: String, CodingKey {
         case version, actions, apps, newFiles, commonDirs
         case actionsCollapsed, appsCollapsed, newFilesCollapsed, commonDirsCollapsed
-        case iconStyle
+        case iconStyle, topLevelMenu, devTools, preferredTerminal, scopeMode, customScopePath
     }
 
     init(from decoder: Decoder) throws {
@@ -103,6 +123,11 @@ struct MenuConfigPayload: Codable {
         commonDirsCollapsed = try values.decode(Bool.self, forKey: .commonDirsCollapsed)
         // Payloads produced before icon styles existed used original app icons.
         iconStyle = try values.decodeIfPresent(Int.self, forKey: .iconStyle) ?? RCAppIconStyle.original.rawValue
+        topLevelMenu = try values.decodeIfPresent([TopLevelMenuEntry].self, forKey: .topLevelMenu)
+        devTools = try values.decodeIfPresent([AppMenuItem].self, forKey: .devTools)
+        preferredTerminal = try values.decodeIfPresent(String.self, forKey: .preferredTerminal)
+        scopeMode = try values.decodeIfPresent(String.self, forKey: .scopeMode)
+        customScopePath = try values.decodeIfPresent(String.self, forKey: .customScopePath)
     }
 
 }
@@ -119,19 +144,23 @@ struct ClickEventPayload: Codable {
     let trigger: MenuTrigger
     /// 点击时是否按住 Option。「直接删除」据此跳过确认
     let optionKeyPressed: Bool?
+    /// 扩展附带的额外参数（如 移动到/拷贝到 的目标目录、图片格式转换的目标格式）
+    let extraParam: String?
 
     init(
         itemId: String,
         itemType: MenuItemType,
         target: [String] = [],
         trigger: MenuTrigger,
-        optionKeyPressed: Bool? = nil
+        optionKeyPressed: Bool? = nil,
+        extraParam: String? = nil
     ) {
         self.itemId = itemId
         self.itemType = itemType
         self.target = target
         self.trigger = trigger
         self.optionKeyPressed = optionKeyPressed
+        self.extraParam = extraParam
     }
 }
 
@@ -153,6 +182,7 @@ enum MenuItemType: String, Codable {
     case app = "app"  // 应用菜单
     case newFile = "new-file"  // 新建文件
     case commonDir = "common-dir"  // 常用目录
+    case devTool = "dev-tool"  // 开发者工具
 }
 
 /// 触发来源

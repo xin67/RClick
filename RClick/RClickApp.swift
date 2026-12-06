@@ -279,12 +279,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         switch event.itemType {
         case .app:
             await actionService.openApp(rid: event.itemId, target: event.target)
+        case .devTool:
+            await actionService.openDevTool(toolId: event.itemId, target: event.target)
         case .action:
             await actionService.actionHandler(
                 rid: event.itemId,
                 target: event.target,
                 trigger: event.trigger.rawValue,
-                optionKeyPressed: optionKeyPressed
+                optionKeyPressed: optionKeyPressed,
+                extraParam: event.extraParam
             )
         case .newFile:
             await actionService.createFile(rid: event.itemId, target: event.target)

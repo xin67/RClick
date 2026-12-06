@@ -15,7 +15,7 @@ import os.log
 @MainActor
 final class ActionService {
     @AppLog(category: "ActionService")
-    private var logger
+    var logger
 
     private let state: ActionStateProviding
     private let permission: PermissionProviding
@@ -127,17 +127,20 @@ final class ActionService {
     // MARK: - FileActions
 
     /// 动作分发入口
-    func actionHandler(rid: String, target: [String], trigger: String, optionKeyPressed: Bool = false) async {
-        guard let rcitem = state.getActionItem(rid: rid) else {
-            logger.warning("when actionHandler, but not have action \(rid)")
-            return
-        }
-
-        switch rcitem.id {
+    func actionHandler(
+        rid: String,
+        target: [String],
+        trigger: String,
+        optionKeyPressed: Bool = false,
+        extraParam: String? = nil
+    ) async {
+        switch rid {
         case "copy-path":
             copyPath(target)
+            playSuccessSoundIfEnabled()
         case "copy-file-name":
             copyFileName(target)
+            playSuccessSoundIfEnabled()
         case "delete-direct":
             await deleteFoldorFile(target, trigger, optionKeyPressed: optionKeyPressed)
         case "unhide":
@@ -146,8 +149,27 @@ final class ActionService {
             await hideFilesAndDirs(target, trigger)
         case "airdrop":
             await showAirDrop(target, trigger)
+        case TopLevelMenuItemID.moveTo.rawValue:
+            await moveItems(target, destinationPath: extraParam)
+        case TopLevelMenuItemID.copyTo.rawValue:
+            await copyItems(target, destinationPath: extraParam)
+        case TopLevelMenuItemID.archive.rawValue:
+            await archiveOrExtract(target, mode: extraParam)
+        case TopLevelMenuItemID.sendAliasDesktop.rawValue:
+            await sendAliasToDesktop(target)
+        case TopLevelMenuItemID.setWallpaper.rawValue:
+            await setDesktopWallpaper(target)
+        case TopLevelMenuItemID.openTerminal.rawValue:
+            await openInTerminal(target, preferredBundleID: extraParam)
+        case "cut":
+            CutClipboard.setPaths(target.map { $0.removingPercentEncoding ?? $0 })
+            playSuccessSoundIfEnabled()
+        case "paste":
+            await pasteCutItems(into: target)
+        case TopLevelMenuItemID.convertImage.rawValue:
+            await convertImages(target, formatRaw: extraParam)
         default:
-            logger.warning("no action id matched")
+            logger.warning("no action id matched: \(rid)")
         }
     }
 
@@ -449,16 +471,25 @@ final class ActionService {
                 try fileManager.copyItem(at: templateUrl, to: fileURL)
                 logger.info("已成功复制模板到目标路径：\(fileURL.path)")
             } else {
-                if let defaultTemplateURL = Bundle.main.url(forResource: "template", withExtension: ext.replacingOccurrences(of: ".", with: "")) {
+                let cleanExt = ext.replacingOccurrences(of: ".", with: "").lowercased()
+                if let defaultTemplateURL = Bundle.main.url(forResource: "template", withExtension: cleanExt)
+                    ?? Bundle.main.url(forResource: "template", withExtension: cleanExt, subdirectory: "Templates") {
                     logger.info("使用模板创建文件，模板路径：\(defaultTemplateURL.path)")
                     try fileManager.copyItem(at: defaultTemplateURL, to: fileURL)
                     logger.info("已成功复制模板到目标路径：\(fileURL.path)")
+                } else if let initialContent = BuiltInTemplateContent.defaultContent(forExtension: cleanExt) {
+                    try initialContent.write(to: fileURL)
                 } else {
                     logger.warning("模板文件不存在：\(ext)")
                     try Data().write(to: fileURL)
                 }
             }
-            revealInFinderAndRename(fileURL)
+            playSuccessSoundIfEnabled()
+            if UserDefaults.group.bool(forKey: "autoOpenCreatedFile") {
+                NSWorkspace.shared.open(fileURL)
+            } else {
+                revealInFinderAndRename(fileURL)
+            }
         } catch let error as NSError {
             switch error.domain {
             case NSCocoaErrorDomain:

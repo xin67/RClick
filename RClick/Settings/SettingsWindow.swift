@@ -21,14 +21,14 @@ struct SettingsWindow: Scene {
                 .onAppear {
                     onAppear()
                 }
-                .frame(minWidth: 700, minHeight: 480)
+                .frame(minWidth: 780, minHeight: 540)
                 .sheet(isPresented: $updateManager.showUpdateSheet) {
                     UpdateView(updateManager: updateManager)
                 }
         }
         .commandsRemoved()
         .windowResizability(.contentSize)
-        .defaultSize(width: 700, height: 480)
+        .defaultSize(width: 860, height: 640)
         // SwiftUI Window scene 默认随 App 启动自动打开——常驻后台工具不该如此。
         // 抑制启动时自动弹出，设置窗口只经由菜单栏图标（openWindow(id:)）
         // 或手动打开 App 时展示；离线提示启动保持静默。

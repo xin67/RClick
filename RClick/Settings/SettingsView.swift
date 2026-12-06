@@ -2,152 +2,210 @@
 //  SettingsView.swift
 //  RClick
 //
-//  Created by 李旭 on 2024/4/4.
+//  Sidebar-driven settings UI matching the iMenuX layout while keeping RClick's architecture.
 //
 
 import AppKit
 import SwiftUI
 
-enum Tabs: String, CaseIterable, Identifiable {
-    case general = "General"
-    case apps = "Apps"
-    case actions = "Actions"
-    case newFile = "New File"
-    case cdirs = "Common Dir"
-    case about = "About"
+enum SidebarTab: String, CaseIterable, Identifiable {
+    case preferences
+    case templatesOffice
+    case templatesText
+    case templatesProgramming
+    case templatesWeb
+    case templatesDataConfig
+    case commonDirs
+    case goTo
+    case openApps
+    case devTools
+    case menuOrder
+    case help
+    case about
 
-    var id: String { self.rawValue }
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .preferences: return AppLanguageHelper.text(zh: "偏好设置", en: "Preferences")
+        case .templatesOffice: return FileTemplateCategory.office.localizedTitle
+        case .templatesText: return FileTemplateCategory.text.localizedTitle
+        case .templatesProgramming: return FileTemplateCategory.programming.localizedTitle
+        case .templatesWeb: return FileTemplateCategory.web.localizedTitle
+        case .templatesDataConfig: return FileTemplateCategory.dataConfig.localizedTitle
+        case .commonDirs: return AppLanguageHelper.text(zh: "常用目录", en: "Common Folders")
+        case .goTo: return AppLanguageHelper.text(zh: "前往", en: "Go To")
+        case .openApps: return AppLanguageHelper.text(zh: "打开应用", en: "Open With")
+        case .devTools: return AppLanguageHelper.text(zh: "开发者工具", en: "Developer Tools")
+        case .menuOrder: return AppLanguageHelper.text(zh: "菜单顺序", en: "Menu Order")
+        case .help: return AppLanguageHelper.text(zh: "使用说明", en: "Help")
+        case .about: return AppLanguageHelper.text(zh: "关于", en: "About")
+        }
+    }
 
     var icon: String {
         switch self {
-        case .general: "gearshape"
-        case .apps: "app.badge"
-        case .actions: "bolt.square"
-        case .newFile: "doc.badge.plus"
-        case .cdirs: "folder.badge.gearshape"
-        case .about: "info.circle"
+        case .preferences: return "gearshape"
+        case .templatesOffice: return FileTemplateCategory.office.symbolName
+        case .templatesText: return FileTemplateCategory.text.symbolName
+        case .templatesProgramming: return FileTemplateCategory.programming.symbolName
+        case .templatesWeb: return FileTemplateCategory.web.symbolName
+        case .templatesDataConfig: return FileTemplateCategory.dataConfig.symbolName
+        case .commonDirs: return "folder"
+        case .goTo: return "arrow.right.circle"
+        case .openApps: return "app.badge.checkmark"
+        case .devTools: return "hammer"
+        case .menuOrder: return "list.bullet"
+        case .help: return "doc.text"
+        case .about: return "info.circle"
         }
     }
 
-    /// 每个 tab 图标对应的圆角色块颜色
-    var iconColor: Color {
-        switch self {
-        case .general: .blue
-        case .apps: .indigo
-        case .actions: .orange
-        case .newFile: .green
-        case .cdirs: .teal
-        case .about: .purple
-        }
-    }
+    static let templateTabs: [SidebarTab] = [
+        .templatesOffice, .templatesText, .templatesProgramming, .templatesWeb, .templatesDataConfig
+    ]
+
+    static let toolTabs: [SidebarTab] = [
+        .commonDirs, .goTo, .openApps, .devTools, .menuOrder
+    ]
+
+    static let helpTabs: [SidebarTab] = [
+        .help, .about
+    ]
 }
 
 struct SettingsView: View {
-    @State private var selectedTab: Tabs = .general
+    @State private var selectedTab: SidebarTab = .preferences
     @EnvironmentObject var appState: AppState
-    @State var showSelectApp = false
 
     @ViewBuilder
     private var sidebar: some View {
-        VStack(spacing: 0) {
-            // 顶部品牌区：图标 + 名字 + 版本号
-            VStack(spacing: 6) {
-                Image("Logo")
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: 48, height: 48)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                // Header
+                HStack(spacing: 12) {
+                    Image("Logo")
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 42, height: 42)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
 
-                Text("RClick")
-                    .font(.title3)
-                    .fontWeight(.semibold)
-
-                Text("v\(self.getAppVersion())")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 20)
-            .padding(.bottom, 16)
-
-            // 六个 tab 垂直排列，间距完全由代码控制（无原生 List 隐藏 inset）
-            VStack(spacing: 4) {
-                ForEach(Tabs.allCases, id: \.self) { tab in
-                    sidebarButton(tab)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("RClick")
+                            .font(.headline)
+                        Text(AppLanguageHelper.text(zh: "版本 \(getAppVersion())", en: "Version \(getAppVersion())"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
                 }
-            }
-            .padding(.horizontal, 12)
+                .padding(.horizontal, 12)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
 
-            Spacer()
+                sidebarRow(.preferences)
+
+                sidebarSectionHeader(AppLanguageHelper.text(zh: "文件模板", en: "File Templates"))
+                ForEach(SidebarTab.templateTabs) { tab in
+                    sidebarRow(tab)
+                }
+
+                sidebarSectionHeader(AppLanguageHelper.text(zh: "工具", en: "Tools"))
+                ForEach(SidebarTab.toolTabs) { tab in
+                    sidebarRow(tab)
+                }
+
+                sidebarSectionHeader(AppLanguageHelper.text(zh: "帮助与支持", en: "Help & Support"))
+                ForEach(SidebarTab.helpTabs) { tab in
+                    sidebarRow(tab)
+                }
+
+                Spacer(minLength: 16)
+            }
+            .padding(.horizontal, 10)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .navigationSplitViewColumnWidth(200)
+        .navigationSplitViewColumnWidth(min: 195, ideal: 210, max: 240)
     }
 
-    /// 侧边栏单个 tab：选中时行背景为图标色的半透明色（如绿色图标 → 半透明绿）
-    private func sidebarButton(_ tab: Tabs) -> some View {
+    private func sidebarSectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 2)
+    }
+
+    private func sidebarRow(_ tab: SidebarTab) -> some View {
         let isSelected = selectedTab == tab
         return Button {
             selectedTab = tab
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 9) {
                 Image(systemName: tab.icon)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 28, height: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(tab.iconColor)
-                    )
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(isSelected ? .white : .secondary)
+                    .frame(width: 20)
 
-                Text(appLocalized: tab.rawValue)
-                    .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? .primary : .secondary)
+                Text(tab.title)
+                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? .white : .primary)
 
                 Spacer()
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
             .background(
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(isSelected ? tab.iconColor.opacity(0.15) : .clear)
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(isSelected ? Color.accentColor : Color.clear)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
-    @ViewBuilder var detailView: some View {
-        // 右侧内容
+    @ViewBuilder
+    private var detailView: some View {
         Group {
-            switch self.selectedTab {
-            case .general:
-                GeneralSettingsTabView()
-            case .apps:
-                AppsSettingsTabView()
-            case .actions:
-                ActionSettingsTabView()
-            case .newFile:
-                NewFileSettingsTabView()
-            case .cdirs:
+            switch selectedTab {
+            case .preferences:
+                PreferencesDashboardView()
+            case .templatesOffice:
+                CategorizedTemplatesView(category: .office)
+            case .templatesText:
+                CategorizedTemplatesView(category: .text)
+            case .templatesProgramming:
+                CategorizedTemplatesView(category: .programming)
+            case .templatesWeb:
+                CategorizedTemplatesView(category: .web)
+            case .templatesDataConfig:
+                CategorizedTemplatesView(category: .dataConfig)
+            case .commonDirs, .goTo:
                 CommonDirsSettingTabView()
+            case .openApps:
+                AppsSettingsTabView()
+            case .devTools:
+                DevToolsSettingsView()
+            case .menuOrder:
+                MenuOrderSettingsView()
+            case .help:
+                HelpAndMaintenanceView()
             case .about:
                 AboutSettingsTabView()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .frame(minWidth: 450)
+        .frame(minWidth: 520)
     }
 
     var body: some View {
         NavigationSplitView {
-            self.sidebar
+            sidebar
         } detail: {
-            self.detailView
+            detailView
         }
-        .navigationTitle(AppLocalization.localized(selectedTab.rawValue))
+        .navigationTitle(selectedTab.title)
         .background(Color(NSColor.windowBackgroundColor))
-        // A failed write used to be invisible: the change stayed on screen but was
-        // never stored, so the only way to notice was losing it on the next launch.
         .alert(
             Text(appLocalized: "Settings could not be saved"),
             isPresented: Binding(
@@ -165,11 +223,6 @@ struct SettingsView: View {
         if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
             return version
         }
-        return AppLocalization.localized("Unknown")
+        return "2.7"
     }
-}
-
-
-#Preview {
-    SettingsView()
 }

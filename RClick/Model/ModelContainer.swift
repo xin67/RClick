@@ -149,15 +149,22 @@ class SharedDataManager {
             action.icon = icon
         }
 
-        let fileTypeDescriptor = FetchDescriptor<NewFileTypeEntity>()
-        let fileTypeCount = try? context.fetchCount(fileTypeDescriptor)
+        let fileTypeDescriptor = FetchDescriptor<NewFileTypeEntity>(sortBy: [SortDescriptor(\.sortOrder)])
+        let existingFileTypes = (try? context.fetch(fileTypeDescriptor)) ?? []
+        let existingFileTypeIDs = Set(existingFileTypes.map(\.id))
+        let defaultFileTypes = NewFileTypeEntity.createDefaultFileTypes()
+        let missingFileTypes = defaultFileTypes.filter { !existingFileTypeIDs.contains($0.id) }
 
-        if fileTypeCount == 0 {
-            // 插入默认文件类型
-            for fileType in NewFileTypeEntity.createDefaultFileTypes() {
+        if !missingFileTypes.isEmpty {
+            var nextOrder = (existingFileTypes.map(\.sortOrder).max() ?? -1) + 1
+            for fileType in missingFileTypes {
+                if !existingFileTypes.isEmpty {
+                    fileType.sortOrder = nextOrder
+                    nextOrder += 1
+                }
                 context.insert(fileType)
             }
-            Self.logger.info("已初始化默认文件类型")
+            Self.logger.info("已补齐默认文件类型: \(missingFileTypes.count) 项")
         }
 
         let appDescriptor = FetchDescriptor<AppEntity>()
