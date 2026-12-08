@@ -71,11 +71,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var appState: AppState = .shared
     private var pluginActivity = PeerActivity()
     var pluginRunning: Bool { pluginActivity.isActive() }
-    var heartBeatCount = 0
 
     let messager = Messager.shared
-    var showMenuBarExtra = UserDefaults.group.bool(forKey: Key.showMenuBarExtra)
-    var settingsWindow: NSWindow!
     private var appearanceObservation: NSKeyValueObservation?
 
     override init() {
@@ -163,11 +160,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             appState.refresh()
             sendMenuConfigurationUpdate()
 
-            // Preload icons for all apps to improve performance
-            Task { @MainActor in
-                IconCache.shared.preloadIcons(for: appState.apps.map { $0.url })
-            }
-
             // Register message handlers using type-safe API
             logger.info("Registering message handlers")
             messager.onExtensionMessage(.click) { [weak self] data in
@@ -202,10 +194,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self.sendMenuConfigurationUpdate()
             }
 
-            // 启动 running 消息重试机制
+            // 发送一次上线通知并启动有界重试（最多 6 次后自动停止，避免无限后台轮询）
+            messager.sendRunningNotification()
             startRunningMessageRetry()
-
-            sendObserveDirMessage()
         }
     }
 
@@ -282,17 +273,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Message Handlers
 
-    func sendObserveDirMessage() {
-        let directories: [String] = []
-        messager.sendRunningNotification(directories: directories)
-        if !pluginRunning {
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(3))
-                sendObserveDirMessage()
-            }
-        }
-    }
-
     func sendMenuConfigurationUpdate() {
         let config = RCRuntime.shared.menuService.buildConfig(from: appState)
         messager.sendMenuConfig(config)
@@ -300,11 +280,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func handleClickEvent(_ event: ClickEventPayload) async {
-        // 是否跳过删除确认以扩展在菜单构建时定下的标记为准。主程序不再读取
-        // 实时按键状态，避免与扩展显示的菜单标题不一致。旧版扩展未携带该字段
-        // 时按 false 处理，即弹出确认框——这是安全方向。
-        let optionKeyPressed = event.optionKeyPressed ?? false
-        logger.info("Click option: payload=\(String(describing: event.optionKeyPressed)) resolved=\(optionKeyPressed)")
         logger.debug("Handling click event: \(event.itemId) type=\(event.itemType.rawValue) trigger=\(event.trigger.rawValue) target=\(event.target)")
 
         let actionService = RCRuntime.shared.actionService
@@ -319,7 +294,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 rid: event.itemId,
                 target: event.target,
                 trigger: event.trigger.rawValue,
-                optionKeyPressed: optionKeyPressed,
                 extraParam: event.extraParam
             )
         case .newFile:

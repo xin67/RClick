@@ -91,8 +91,36 @@ nonisolated enum DevToolsCatalog {
         DevToolPreset(id: "marktext", name: "MarkText", bundleIDs: ["com.github.marktext.marktext"], fallbackAppNames: ["MarkText"]),
     ]
 
+    private static let presetByID: [String: DevToolPreset] = {
+        Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+    }()
+
+    private static let cacheLock = NSLock()
+    nonisolated(unsafe) private static var installedURLCache: [String: URL?] = [:]
+
     static func preset(id: String) -> DevToolPreset? {
-        all.first { $0.id == id }
+        presetByID[id]
+    }
+
+    static func cachedInstalledURL(for preset: DevToolPreset) -> URL? {
+        cacheLock.lock()
+        if let hit = installedURLCache[preset.id] {
+            cacheLock.unlock()
+            return hit
+        }
+        cacheLock.unlock()
+
+        let resolved = preset.installedAppURL()
+        cacheLock.lock()
+        installedURLCache[preset.id] = resolved
+        cacheLock.unlock()
+        return resolved
+    }
+
+    static func invalidateInstalledCache() {
+        cacheLock.lock()
+        installedURLCache.removeAll()
+        cacheLock.unlock()
     }
 
     static func defaultPreferences() -> [DevToolPreference] {
@@ -102,8 +130,7 @@ nonisolated enum DevToolsCatalog {
     static func normalized(_ prefs: [DevToolPreference]) -> [DevToolPreference] {
         var seen = Set<String>()
         var result: [DevToolPreference] = []
-        let validIDs = Set(all.map(\.id))
-        for pref in prefs where validIDs.contains(pref.id) && !seen.contains(pref.id) {
+        for pref in prefs where presetByID[pref.id] != nil && !seen.contains(pref.id) {
             seen.insert(pref.id)
             result.append(pref)
         }
@@ -119,8 +146,8 @@ nonisolated enum DevToolsCatalog {
         let ordered = normalized(prefs)
         var items: [AppMenuItem] = []
         for pref in ordered where pref.enabled {
-            guard let preset = preset(id: pref.id),
-                  let url = preset.installedAppURL() else { continue }
+            guard let preset = presetByID[pref.id],
+                  let url = cachedInstalledURL(for: preset) else { continue }
             items.append(AppMenuItem(
                 id: preset.id,
                 name: preset.name,

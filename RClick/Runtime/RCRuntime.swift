@@ -30,7 +30,7 @@ final class RCRuntime {
         self.configService = state.configService
         self.permissionService = PermissionService(bookmarkManager: state.bookmarkManager)
         self.menuService = MenuService()
-        self.actionService = ActionService(state: state, permission: permissionService, confirmation: AlertDeleteConfirmation())
+        self.actionService = ActionService(state: state, permission: permissionService, finder: FinderBridge.shared)
         self.messager = Messager.shared
     }
 }

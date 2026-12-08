@@ -307,15 +307,41 @@ nonisolated enum MenuSymbolIcon {
 // MARK: - NSImage Resize Helper
 
 extension NSImage {
-    func resized(to newSize: NSSize) -> NSImage {
-        let img = NSImage(size: newSize)
-        img.lockFocus()
-        draw(in: NSRect(origin: .zero, size: newSize),
-             from: .zero,
-             operation: .copy,
-             fraction: 1)
-        img.unlockFocus()
-        img.isTemplate = self.isTemplate
-        return img
+    /// Rasterizes a multi-representation image (e.g. 1024px .icns from NSWorkspace)
+    /// into a single compact Retina RGBA bitmap representation, reducing per-icon RAM from MBs to KBs.
+    nonisolated func downscaledBitmap(to pointSize: CGFloat, scale: CGFloat = 2.0) -> NSImage {
+        let px = max(1, Int((pointSize * scale).rounded()))
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: px,
+            pixelsHigh: px,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            return self
+        }
+        rep.size = NSSize(width: pointSize, height: pointSize)
+
+        guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return self }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = ctx
+        ctx.cgContext.interpolationQuality = .high
+        draw(
+            in: NSRect(x: 0, y: 0, width: pointSize, height: pointSize),
+            from: .zero,
+            operation: .copy,
+            fraction: 1.0
+        )
+        NSGraphicsContext.restoreGraphicsState()
+
+        let out = NSImage(size: NSSize(width: pointSize, height: pointSize))
+        out.addRepresentation(rep)
+        out.isTemplate = self.isTemplate
+        return out
     }
 }

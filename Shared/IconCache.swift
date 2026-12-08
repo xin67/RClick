@@ -2,53 +2,41 @@
 //  IconCache.swift
 //  RClick
 //
-//  统一的图标缓存管理器
+//  Compact, memory-bounded icon cache for Settings UI (downscaled 32pt @2x bitmaps).
 //
 
 import AppKit
 import Foundation
 
-/// 统一的图标缓存管理器
-/// 为 Main App 和 Extension 提供共享的图标缓存服务
+/// 统一的图标缓存管理器：将多分辨率 .icns 压缩为单张 32pt @2x 位图，并用 NSCache 自动响应内存压力。
 @MainActor
-public class IconCache {
+public final class IconCache {
     public static let shared = IconCache()
 
-    private var memoryCache: [String: NSImage] = [:]
-    private let iconSize = CGSize(width: 32, height: 32)
+    private let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 48
+        return c
+    }()
+    private let iconPointSize: CGFloat = 32
 
     private init() {}
 
-    /// 获取文件图标
-    /// - Parameter url: 文件 URL
-    /// - Returns: 缩放后的图标图片
+    /// 获取并缓存压缩后的应用/文件图标
     public func icon(for url: URL) -> NSImage {
-        let cacheKey = url.path
-        if let cached = memoryCache[cacheKey] {
+        let key = url.path as NSString
+        if let cached = cache.object(forKey: key) {
             return cached
         }
 
-        let icon = NSWorkspace.shared.icon(forFile: url.path)
-        icon.size = iconSize
-        memoryCache[cacheKey] = icon
-        return icon
+        let raw = NSWorkspace.shared.icon(forFile: url.path)
+        let compact = raw.downscaledBitmap(to: iconPointSize)
+        cache.setObject(compact, forKey: key)
+        return compact
     }
 
-    /// 预加载图标
-    /// - Parameter urls: 需要预加载的 URL 列表
-    public func preloadIcons(for urls: [URL]) {
-        for url in urls {
-            _ = icon(for: url)
-        }
-    }
-
-    /// 清除缓存
+    /// 清除缓存（设置窗口关闭时释放内存）
     public func clearCache() {
-        memoryCache.removeAll()
-    }
-
-    /// 缓存中的图标数量
-    public var cacheSize: Int {
-        memoryCache.count
+        cache.removeAllObjects()
     }
 }

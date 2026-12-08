@@ -117,7 +117,9 @@ class AppState: ObservableObject, ActionStateProviding {
         Task { @MainActor in
             logger.debug("start load")
             refresh()
-            bookmarkManager.restoreBookmarks(context: configService.modelContext)
+            if ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil {
+                bookmarkManager.restoreBookmarks(context: configService.modelContext)
+            }
         }
     }
 

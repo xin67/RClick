@@ -19,12 +19,16 @@ final class ActionService {
 
     private let state: ActionStateProviding
     private let permission: PermissionProviding
-    private let confirmation: DeleteConfirmationProviding
+    private let finder: FinderInteracting
 
-    init(state: ActionStateProviding, permission: PermissionProviding, confirmation: DeleteConfirmationProviding) {
+    init(
+        state: ActionStateProviding,
+        permission: PermissionProviding,
+        finder: FinderInteracting = FinderBridge.shared
+    ) {
         self.state = state
         self.permission = permission
-        self.confirmation = confirmation
+        self.finder = finder
     }
 
     // MARK: - SystemActions
@@ -131,7 +135,6 @@ final class ActionService {
         rid: String,
         target: [String],
         trigger: String,
-        optionKeyPressed: Bool = false,
         extraParam: String? = nil
     ) async {
         switch rid {
@@ -142,7 +145,7 @@ final class ActionService {
             copyFileName(target)
             playSuccessSoundIfEnabled()
         case "delete-direct":
-            await deleteFoldorFile(target, trigger, optionKeyPressed: optionKeyPressed)
+            await deleteFoldorFile(target, trigger)
         case "unhide":
             await unhideFilesAndDirs(target, trigger)
         case "hide":
@@ -354,9 +357,8 @@ final class ActionService {
         logger.info("隐藏操作完成")
     }
 
-    func deleteFoldorFile(_ target: [String], _ trigger: String, optionKeyPressed: Bool = false) async {
-        logger.info("---- deleteFoldorFile trigger:\(trigger) option:\(optionKeyPressed)")
-        let fm = FileManager.default
+    func deleteFoldorFile(_ target: [String], _ trigger: String) async {
+        logger.info("---- deleteFoldorFile trigger:\(trigger)")
 
         if trigger == "ctx-container" {
             let alert = NSAlert.finderAlert()
@@ -368,7 +370,7 @@ final class ActionService {
             return
         }
 
-        var pathsToDelete: [String] = []
+        var targetURLs: [URL] = []
         for item in target {
             let decodedPath = item.removingPercentEncoding ?? item
 
@@ -383,44 +385,13 @@ final class ActionService {
                 continue
             }
 
-            pathsToDelete.append(decodedPath)
+            targetURLs.append(URL(fileURLWithPath: decodedPath))
         }
 
-        guard !pathsToDelete.isEmpty else { return }
+        guard !targetURLs.isEmpty else { return }
 
-        // 先把授权问完，再让确认框当最后一道关卡：确认框里的条目数就是
-        // "确认后真的会被删掉的数量"，取消授权的项在确认之前就已经出局。
-        // 授权由 BookmarkManager 持有到进程结束，提前检查不会失效。
-        var authorized: [String] = []
-        for decodedPath in pathsToDelete {
-            let dirURL = URL(fileURLWithPath: decodedPath).deletingLastPathComponent()
-            if !permission.hasAccess(to: dirURL) {
-                guard await permission.promptForPermission(for: dirURL) != nil else {
-                    logger.warning("用户取消授权，跳过删除：\(decodedPath)")
-                    continue
-                }
-                guard permission.hasAccess(to: dirURL) else {
-                    logger.warning("授权未覆盖目标目录，跳过删除：\(decodedPath)")
-                    continue
-                }
-            }
-            authorized.append(decodedPath)
-        }
-
-        guard !authorized.isEmpty else { return }
-
-        // 绕过废纸篓的删除默认必须确认；按住 Option 点击是唯一跳过确认的方式。
-        if !optionKeyPressed {
-            guard confirmation.confirmPermanentDelete(paths: authorized) else {
-                logger.info("用户取消了删除确认，共 \(authorized.count) 项未删除")
-                return
-            }
-        }
-
-        for decodedPath in authorized {
-            do { try fm.removeItem(atPath: decodedPath) }
-            catch { logger.error("delete \(decodedPath) file run error \(error)") }
-        }
+        // 直接等同于访达原生快捷键 Command + Option + Delete（立即删除）
+        finder.triggerImmediateDelete(for: targetURLs)
     }
 
     // MARK: - NewFileActions
@@ -447,7 +418,7 @@ final class ActionService {
             do {
                 try Data().write(to: fileURL)
                 logger.info("created editable file: \(fileURL.path)")
-                revealInFinderAndRename(fileURL)
+                finder.selectItems(at: [fileURL])
             } catch {
                 logger.error("create editable file error: \(error.localizedDescription)")
             }
@@ -488,7 +459,7 @@ final class ActionService {
             if UserDefaults.group.bool(forKey: "autoOpenCreatedFile") {
                 NSWorkspace.shared.open(fileURL)
             } else {
-                revealInFinderAndRename(fileURL)
+                finder.selectItems(at: [fileURL])
             }
         } catch let error as NSError {
             switch error.domain {
@@ -511,17 +482,17 @@ final class ActionService {
 
     // MARK: - 辅助
 
-    /// 生成目录内唯一的文件名（避免重名冲突）
+    /// 生成目录内唯一的文件名：默认「未命名」，已存在时依次在后面添加数字（未命名1、未命名2…）
     func getUniqueFilePath(dir: String, ext: String) -> String {
         let fileManager = FileManager.default
         let dirURL = URL(fileURLWithPath: dir.hasSuffix("/") ? String(dir.dropLast()) : dir)
-        let baseFileName = AppLocalization.localized("Untitled")
-        var filePath = dirURL.appendingPathComponent("\(baseFileName)\(ext)").path
+        let baseFileName = AppLanguageHelper.text(zh: "未命名", en: "Untitled")
+        let normalizedExt = ext.isEmpty ? "" : (ext.hasPrefix(".") ? ext : ".\(ext)")
+        var filePath = dirURL.appendingPathComponent("\(baseFileName)\(normalizedExt)").path
         var counter = 1
 
         while fileManager.fileExists(atPath: filePath) {
-            let newFileName = "\(baseFileName)\(counter)"
-            filePath = dirURL.appendingPathComponent("\(newFileName)\(ext)").path
+            filePath = dirURL.appendingPathComponent("\(baseFileName)\(counter)\(normalizedExt)").path
             counter += 1
         }
 
@@ -542,88 +513,5 @@ final class ActionService {
         }
 
         return path
-    }
-
-    /// 在 Finder 中选中新文件并触发重命名（需要辅助功能权限）
-    private func revealInFinderAndRename(_ fileURL: URL) {
-        NSWorkspace.shared.activateFileViewerSelecting([fileURL])
-
-        guard AXIsProcessTrusted() else {
-            // 等 Finder 完成激活和选中再弹提示，避免提示窗口被 Finder 抢到后面。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                self?.presentAccessibilityHintIfNeeded()
-            }
-            return
-        }
-
-        // 权限可用时重新武装一次性提示：用户之后撤销权限，还能再收到一次提醒。
-        UserDefaults.group.set(false, forKey: Key.didShowRenamePermissionHint)
-        waitForFinderThenRename(fileURL)
-    }
-
-    /// 缺少辅助功能权限时只提示一次，之后静默跳过自动重命名。
-    private func presentAccessibilityHintIfNeeded() {
-        let defaults = UserDefaults.group
-        guard !defaults.bool(forKey: Key.didShowRenamePermissionHint) else {
-            logger.debug("Accessibility permission still missing; auto-rename skipped")
-            return
-        }
-        defaults.set(true, forKey: Key.didShowRenamePermissionHint)
-
-        let alert = NSAlert.finderAlert()
-        alert.messageText = AppLocalization.localized("Auto-Rename Needs Permission")
-        alert.informativeText = String(
-            format: AppLocalization.localized(
-                "RClick needs \"%@\" permission to rename a newly created file automatically. Enable it for the RClick app in System Settings > %@."
-            ),
-            SystemSettingsNaming.accessibilitySection,
-            SystemSettingsNaming.privacySecuritySection
-        )
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: AppLocalization.localized("Open Settings"))
-        alert.addButton(withTitle: AppLocalization.localized("Later"))
-        if alert.runModal() == .alertFirstButtonReturn {
-            PermissionChecker.openAccessibilitySettings()
-        }
-    }
-
-    /// 等 Finder 真正成为前台并稳定后再发 Return。
-    ///
-    /// 原来的固定 0.35s + 0.25s 延时在慢目录或 Finder 响应较慢时会抢跑，
-    /// 表现为“有时进入重命名、有时没有”。这里改成轮询前台应用，最多等 2 秒。
-    private func waitForFinderThenRename(
-        _ fileURL: URL,
-        deadline: Date = .now.addingTimeInterval(2),
-        activate: Bool = true
-    ) {
-        if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" {
-            // 激活和选中不是同一时刻完成，留一点稳定时间再触发重命名。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-                self?.postReturnKey()
-            }
-            return
-        }
-
-        guard Date() < deadline else {
-            logger.warning("Finder did not become active; auto-rename skipped for \(fileURL.path)")
-            return
-        }
-
-        // 只激活一次，之后单纯轮询，避免每 50ms 重复调用 activate。
-        if activate {
-            NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            self?.waitForFinderThenRename(fileURL, deadline: deadline, activate: false)
-        }
-    }
-
-    private func postReturnKey() {
-        let keyCodeReturn: CGKeyCode = 36
-        let source = CGEventSource(stateID: .hidSystemState)
-        let keyDown = CGEvent(keyboardEventSource: source, virtualKey: keyCodeReturn, keyDown: true)
-        let keyUp = CGEvent(keyboardEventSource: source, virtualKey: keyCodeReturn, keyDown: false)
-        keyDown?.post(tap: .cghidEventTap)
-        keyUp?.post(tap: .cghidEventTap)
     }
 }

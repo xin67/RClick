@@ -78,12 +78,8 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
     /// 待确认的点击事件 ack 计时器
     private var pendingAckWorkItem: DispatchWorkItem?
 
-    // MARK: - Option 键状态
-
-    /// 菜单构建时是否按住 Option。标题上的「（跳过确认）」标记和点击后是否
-    /// 跳过确认都由它驱动：Finder 会复制菜单项并自己显示，扩展无法在菜单展开
-    /// 后更新标题，所以标记在构建时定死，行为也必须以它为准。
-    private var menuOptionPressed = false
+    /// 节能心跳定时器（带 leeway 支持 macOS 硬件定时器合并，减少唤醒）
+    private var heartbeatTimer: DispatchSourceTimer?
 
     // MARK: - Initialization
 
@@ -113,6 +109,11 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
 
         // 主动请求菜单配置
         requestMenuConfig()
+    }
+
+    deinit {
+        heartbeatTimer?.cancel()
+        heartbeatTimer = nil
     }
 
     // MARK: - Directory Observing
@@ -278,11 +279,15 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
     /// 心跳推送一次配置，下一次右键就得在 Finder 主线程同步重建全部 App 图标
     /// （NSWorkspace.icon(forFile:) 是磁盘查询），菜单弹出明显卡顿。
     private func handleMenuConfig(_ config: MenuConfigPayload) {
-        let apps = config.apps
-        DispatchQueue.global(qos: .utility).async {
-            AppPresets.prewarm(forAppPaths: apps.compactMap { $0.appURL })
-            DispatchQueue.main.async {
-                for app in apps { _ = AppPresets.simpleIcon(forAppPath: app.appURL) }
+        let topEntries = config.topLevelMenu ?? []
+        let openAppEnabled = topEntries.isEmpty || topEntries.contains { $0.id == .openApp && $0.enabled }
+        if openAppEnabled && !config.apps.isEmpty {
+            let apps = config.apps
+            DispatchQueue.global(qos: .utility).async {
+                AppPresets.prewarm(forAppPaths: apps.compactMap { $0.appURL })
+                DispatchQueue.main.async {
+                    for app in apps { _ = AppPresets.simpleIcon(forAppPath: app.appURL) }
+                }
             }
         }
         cachedMenuConfig = config
@@ -291,27 +296,30 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
         logger.debug("Menu config cached: version=\(config.version), actions=\(config.actions.count), apps=\(config.apps.count)")
     }
 
-    /// 后台预热图标缓存
-    ///
-    /// 图标缓存是懒加载的：扩展每次重启后（重装、系统重启、Finder 回收进程）
-    /// 首次构建菜单都要在 Finder 主线程同步执行 NSWorkspace.icon(forFile:)——
-    /// LaunchServices 磁盘查询，每个 App 项几十毫秒，第一次右键明显偏慢。
-    /// 这里在配置到达/更新时于后台把 App 图标先加载好，再一次性合并回缓存。
-    ///
-    /// 线程安全：iconCache 只在主线程读写，后台先把结果装进局部字典，回主线程
-    /// 合并，无数据竞争。NSWorkspace.icon(forFile:) 官方文档标注为线程安全。
+    /// 后台预热已启用菜单项的紧凑图标缓存（18pt @2x 单层位图，避免缓存 1024px 多层 .icns 占内存）。
     private func preloadIcons(for config: MenuConfigPayload) {
-        let apps = config.apps + (config.devTools ?? [])
+        let topEntries = config.topLevelMenu ?? []
+        let openAppEnabled = topEntries.isEmpty || topEntries.contains { $0.id == .openApp && $0.enabled }
+        let devToolsEnabled = topEntries.contains { $0.id == .devTools && $0.enabled }
+        let apps = (openAppEnabled ? config.apps : []) + (devToolsEnabled ? (config.devTools ?? []) : [])
+        let activeAppKeys = Set(apps.compactMap { $0.appURL }.map { "app:\($0)" })
+
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var warmed: [String: NSImage] = [:]
             for app in apps {
                 guard let url = app.appURL else { continue }
                 let key = "app:\(url)"
-                let icon = NSWorkspace.shared.icon(forFile: url)
-                if icon.size.width > 0 { warmed[key] = icon }
+                let raw = NSWorkspace.shared.icon(forFile: url)
+                if raw.size.width > 0 {
+                    warmed[key] = raw.downscaledBitmap(to: 18)
+                }
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                // 清理配置中已移除/禁用的旧 App 图标，避免内存常驻膨胀
+                for existingKey in Array(self.iconCache.keys) where existingKey.hasPrefix("app:") && !activeAppKeys.contains(existingKey) {
+                    self.iconCache.removeValue(forKey: existingKey)
+                }
                 for (key, icon) in warmed where self.iconCache[key] == nil {
                     self.iconCache[key] = icon
                 }
@@ -328,16 +336,16 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
 
     // MARK: - Heartbeat
 
-    /// 启动心跳机制（每 10 秒发送一次）
+    /// 启动节能心跳（每 15 秒一次、4 秒 leeway 供系统合并定时器唤醒，保持在 30 秒超时窗口内）
     private func startHeartbeat() {
-        scheduleHeartbeat()
-    }
-
-    private func scheduleHeartbeat() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10.0) { @MainActor [weak self] in
+        heartbeatTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        timer.schedule(deadline: .now() + .seconds(15), repeating: .seconds(15), leeway: .seconds(4))
+        timer.setEventHandler { [weak self] in
             self?.messager.sendHeartbeat()
-            self?.scheduleHeartbeat()
         }
+        timer.resume()
+        heartbeatTimer = timer
     }
 
     // MARK: - Primary Finder Sync protocol methods
@@ -388,9 +396,6 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
     /// 快链路动作 id：主程序离线时仍可在扩展内完成的操作
     private static let copyPathActionId = "copy-path"
 
-    /// 「直接删除」动作 id：按住 Option 时跳过二次确认
-    private static let deleteDirectActionId = "delete-direct"
-
     // MARK: - Icon Helpers
 
     /// 获取 App 图标（带缓存）
@@ -414,8 +419,9 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
                 icon = DispatchQueue.main.sync { NSWorkspace.shared.icon(forFile: appURL) }
             }
             if icon.size.width > 0 {
-                iconCache[cacheKey] = icon
-                return icon
+                let compact = icon.downscaledBitmap(to: 18)
+                iconCache[cacheKey] = compact
+                return compact
             }
         }
         if let icon = NSImage(named: app.icon) { return icon }
@@ -456,11 +462,6 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
     private func buildMenu(for menuKind: FIMenuKind) -> NSMenu {
         currentMenuKind = menuKind
 
-        // 菜单会被 Finder 复制并在 Finder 进程里跟踪，扩展拿不到点击事件，
-        // 也无法在菜单展开后更新已显示的标题。因此这里只读取一次 Option：
-        // 标题上的「（跳过确认）」标记和点击后的行为都以这次读取为准。
-        menuOptionPressed = isOptionKeyPressed()
-        logger.info("菜单打开时 Option 状态: \(self.menuOptionPressed) [\(self.optionKeySnapshot(), privacy: .public)]")
         let menuKindLabel: String = {
             switch menuKind {
             case .contextualMenuForItems: return "右键菜单(选中项)"
@@ -803,12 +804,8 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
 
             case .deleteDirect:
                 guard hasSelection else { continue }
-                let baseTitle = entry.id.localizedTitle
-                let title = menuOptionPressed
-                    ? "\(baseTitle) (\(AppLanguageHelper.text(zh: "跳过确认", en: "skip confirmation")))"
-                    : baseTitle
                 menu.addItem(makeDispatchedItem(
-                    title: title,
+                    title: entry.id.localizedTitle,
                     symbol: entry.id.symbolName,
                     target: .topLevelAction(id: TopLevelMenuItemID.deleteDirect.rawValue, extraParam: nil),
                     enabled: !offline
@@ -931,7 +928,6 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
                 itemType: .action,
                 target: itemPaths,
                 trigger: getTriggerForMenuKind(),
-                optionKeyPressed: menuOptionPressed,
                 extraParam: extraParam
             )
             sendClickEvent(event)
@@ -1024,16 +1020,7 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
     }
 
     private func makeActionItem(_ action: ActionMenuItem) -> NSMenuItem {
-        // 菜单打开时按住了 Option：标题标记「（跳过确认）」，本次点击就跳过确认。
-        // 标题是用户唯一能看到的契约，handleActionClick 用同一个状态驱动行为，
-        // 两者不会分叉。
-        let title: String
-        if menuOptionPressed, action.id == Self.deleteDirectActionId {
-            title = String(format: AppLocalization.localized("%@ (skip confirmation)"), action.name)
-        } else {
-            title = action.name
-        }
-        let item = NSMenuItem(title: title, action: #selector(handleActionClick(_:)), keyEquivalent: "")
+        let item = NSMenuItem(title: action.name, action: #selector(handleActionClick(_:)), keyEquivalent: "")
         item.tag = hashForAction(action)
         item.target = self
         if let icon = templateSymbol(action.icon) {
@@ -1124,17 +1111,12 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
             return
         }
 
-        // 慢链路：删除/隐藏/取消隐藏/AirDrop 需要主程序的 bookmark 授权与执行。
-        // 是否跳过确认以菜单构建时的标记为准——标题上写了「（跳过确认）」才跳过，
-        // 不在点击瞬间重新检测按键，避免标题与实际行为分叉。
-        let optionPressed = menuOptionPressed
-        logger.info("Action click option pressed: \(optionPressed) [\(self.optionKeySnapshot(), privacy: .public)]")
+        // 慢链路：删除/隐藏/取消隐藏/AirDrop 交给主程序执行。
         let event = ClickEventPayload(
             itemId: action.id,
             itemType: .action,
             target: itemPaths,
-            trigger: getTriggerForMenuKind(),
-            optionKeyPressed: optionPressed
+            trigger: getTriggerForMenuKind()
         )
         sendClickEvent(event)
     }
@@ -1215,26 +1197,6 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
     }
 
     // MARK: - Helper Methods
-
-    /// 当前是否按住 Option。
-    ///
-    /// 扩展进程里通常没有自己的 `NSEvent`，所以除了 `NSEvent.modifierFlags`
-    /// 还要查窗口服务器的修饰键状态；沙盒下这两条读取通道都可用。
-    private func isOptionKeyPressed() -> Bool {
-        if NSEvent.modifierFlags.contains(.option) { return true }
-        if let event = NSApp.currentEvent, event.modifierFlags.contains(.option) { return true }
-        if CGEventSource.flagsState(.combinedSessionState).contains(.maskAlternate) { return true }
-        if CGEventSource.flagsState(.hidSystemState).contains(.maskAlternate) { return true }
-        return false
-    }
-
-    /// 供诊断日志使用：各来源分别看到什么。
-    private func optionKeySnapshot() -> String {
-        let combined = CGEventSource.flagsState(.combinedSessionState).contains(.maskAlternate)
-        let hid = CGEventSource.flagsState(.hidSystemState).contains(.maskAlternate)
-        let current = NSApp.currentEvent?.modifierFlags.contains(.option)
-        return "NSEvent=\(NSEvent.modifierFlags.contains(.option)) current=\(current.map(String.init) ?? "nil") combined=\(combined) hid=\(hid)"
-    }
 
     /// 获取触发来源
     private func getTriggerForMenuKind() -> MenuTrigger {

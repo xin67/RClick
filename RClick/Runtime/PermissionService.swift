@@ -24,20 +24,25 @@ protocol PermissionProviding: AnyObject {
 @MainActor
 final class PermissionService: PermissionProviding {
     private let bookmarkManager: BookmarkManager
+    private let isSandboxed: Bool
 
     init(bookmarkManager: BookmarkManager) {
         self.bookmarkManager = bookmarkManager
+        self.isSandboxed = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
     }
 
     func hasAccess(to url: URL) -> Bool {
-        bookmarkManager.hasAccess(to: url)
+        guard isSandboxed else { return true }
+        return bookmarkManager.hasAccess(to: url)
     }
 
     func promptForPermission(for url: URL) async -> URL? {
-        await bookmarkManager.promptForPermission(for: url)
+        guard isSandboxed else { return url }
+        return await bookmarkManager.promptForPermission(for: url)
     }
 
     func saveBookmark(for url: URL) {
+        guard isSandboxed else { return }
         bookmarkManager.saveBookmark(for: url)
     }
 }

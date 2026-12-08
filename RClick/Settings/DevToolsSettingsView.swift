@@ -70,7 +70,9 @@ struct DevToolsSettingsView: View {
 
             HStack(spacing: 12) {
                 Button(AppLanguageHelper.text(zh: "重新扫描", en: "Rescan")) {
+                    DevToolsCatalog.invalidateInstalledCache()
                     scanInstalledTools()
+                    appState.notifyMenuConfigChanged()
                 }
                 Spacer()
                 Button(AppLanguageHelper.text(zh: "全部启用", en: "Enable All")) {
@@ -99,7 +101,7 @@ struct DevToolsSettingsView: View {
             .toggleStyle(.checkbox)
 
             if let appURL = installedMap[tool.id] {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: appURL.path))
+                Image(nsImage: IconCache.shared.icon(for: appURL))
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(width: 30, height: 30)
@@ -160,7 +162,7 @@ struct DevToolsSettingsView: View {
     private func scanInstalledTools() {
         var found: [String: URL] = [:]
         for preset in DevToolsCatalog.all {
-            if let url = preset.installedAppURL() {
+            if let url = DevToolsCatalog.cachedInstalledURL(for: preset) {
                 found[preset.id] = url
             }
         }

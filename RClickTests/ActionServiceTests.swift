@@ -2,10 +2,11 @@
 //  ActionServiceTests.swift
 //  RClickTests
 //
-//  ActionService 单测：用 mock 的 PermissionProviding / ActionStateProviding /
-//  DeleteConfirmationProviding 验证授权取消、确认取消与授权→确认顺序。
+//  ActionService 单测：验证原生 Finder ⌘⌥⌫ 删除桥接、新建文件「未命名/未命名1/未命名2」
+//  顺序命名与原地选中、压缩位图缓存，以及 SwiftData 持久化。
 //
 
+import AppKit
 import Foundation
 import SwiftData
 import Testing
@@ -14,46 +15,25 @@ import Testing
 @MainActor
 final class ActionServiceTests {
 
-    /// Shared ordered log so permission and confirmation mocks can record sequence.
-    @MainActor
-    private final class CallLog {
-        var steps: [String] = []
-    }
-
     @MainActor
     private final class MockPermission: PermissionProviding {
-        var hasAccessResult = false
-        /// 模拟授权面板已把目录写进 BookmarkManager 的那部分目录
-        var authorizedDirs: Set<String> = []
-        var promptResult: URL?
-        var saveCalls: [URL] = []
-        var promptCalls: [URL] = []
-        var callLog: CallLog?
-
-        func hasAccess(to url: URL) -> Bool {
-            hasAccessResult || authorizedDirs.contains(url.resolvingSymlinksInPath().path)
-        }
-        func promptForPermission(for url: URL) async -> URL? {
-            promptCalls.append(url)
-            callLog?.steps.append("permission")
-            if let granted = promptResult {          // 对齐 saveBookmark 的副作用
-                authorizedDirs.insert(granted.resolvingSymlinksInPath().path)
-            }
-            return promptResult
-        }
-        func saveBookmark(for url: URL) { saveCalls.append(url) }
+        var hasAccessResult = true
+        func hasAccess(to url: URL) -> Bool { hasAccessResult }
+        func promptForPermission(for url: URL) async -> URL? { hasAccessResult ? url : nil }
+        func saveBookmark(for url: URL) {}
     }
 
     @MainActor
-    private final class MockConfirmation: DeleteConfirmationProviding {
-        var result = true
-        var confirmCalls: [[String]] = []
-        var callLog: CallLog?
+    private final class MockFinder: FinderInteracting {
+        var selectedCalls: [[URL]] = []
+        var immediateDeleteCalls: [[URL]] = []
 
-        func confirmPermanentDelete(paths: [String]) -> Bool {
-            confirmCalls.append(paths)
-            callLog?.steps.append("confirmation")
-            return result
+        func selectItems(at urls: [URL]) {
+            selectedCalls.append(urls)
+        }
+
+        func triggerImmediateDelete(for urls: [URL]) {
+            immediateDeleteCalls.append(urls)
         }
     }
 
@@ -61,168 +41,87 @@ final class ActionServiceTests {
     private final class MockState: ActionStateProviding {
         var apps: [OpenWithApp] = []
         var actions: [RCAction] = []
-        var newFiles: [NewFile] = []
+        var newFiles: [NewFile] = [.txt, .docx]
         var cdirs: [CommonDir] = []
         var showCommonDirs = false
 
-        func getAppItem(rid: String) -> OpenWithApp? { nil }
-        func getActionItem(rid: String) -> RCAction? { nil }
-        func getFileType(rid: String) -> NewFile? { nil }
+        func getAppItem(rid: String) -> OpenWithApp? { apps.first { $0.id == rid } }
+        func getActionItem(rid: String) -> RCAction? { actions.first { $0.id == rid } }
+        func getFileType(rid: String) -> NewFile? { newFiles.first { $0.id == rid } }
     }
 
-    private func makeTempFile() throws -> (dir: URL, file: URL) {
+    private func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("rclick-test-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let file = dir.appendingPathComponent("dummy.txt")
+        return dir
+    }
+
+    @Test func deleteDelegatesDirectlyToNativeFinderImmediateDelete() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("sample file.txt")
         try Data("x".utf8).write(to: file)
-        return (dir, file)
-    }
 
-    @Test func deleteIsSkippedWhenAuthorizationIsCancelled() async throws {
-        let (dir, file) = try makeTempFile()
-        defer { try? FileManager.default.removeItem(at: dir) }
+        let finder = MockFinder()
+        let service = ActionService(state: MockState(), permission: MockPermission(), finder: finder)
 
-        let permission = MockPermission()
-        permission.hasAccessResult = false
-        permission.promptResult = nil
-        let confirmation = MockConfirmation()
-        let service = ActionService(state: MockState(), permission: permission, confirmation: confirmation)
+        let encodedPath = file.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file.path
+        await service.deleteFoldorFile([encodedPath], "ctx-items")
 
-        await service.deleteFoldorFile([file.path], "ctx-items")
-
+        #expect(finder.immediateDeleteCalls == [[file]])
+        // ActionService itself does not bypass Finder with FileManager.removeItem
         #expect(FileManager.default.fileExists(atPath: file.path))
-        #expect(confirmation.confirmCalls.isEmpty)
     }
 
-    @Test func deleteProceedsWhenAuthorizationGranted() async throws {
-        let (dir, file) = try makeTempFile()
+    @Test func deleteWithEmptyTargetDoesNothing() async {
+        let finder = MockFinder()
+        let service = ActionService(state: MockState(), permission: MockPermission(), finder: finder)
+
+        await service.deleteFoldorFile([], "ctx-items")
+        #expect(finder.immediateDeleteCalls.isEmpty)
+    }
+
+    @Test func createFileUsesSequentialUntitledNamesAndSelectsInPlace() async throws {
+        let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let permission = MockPermission()
-        permission.hasAccessResult = false
-        permission.promptResult = file.deletingLastPathComponent()
-        let confirmation = MockConfirmation()
-        let service = ActionService(state: MockState(), permission: permission, confirmation: confirmation)
-
-        await service.deleteFoldorFile([file.path], "ctx-items")
-
-        #expect(!FileManager.default.fileExists(atPath: file.path))
-        #expect(confirmation.confirmCalls == [[file.path]])
-    }
-
-    @Test func deleteIsSkippedWhenUserCancelsConfirmation() async throws {
-        let (dir, file) = try makeTempFile()
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let permission = MockPermission()
-        permission.hasAccessResult = true
-        let confirmation = MockConfirmation()
-        confirmation.result = false
-        let service = ActionService(state: MockState(), permission: permission, confirmation: confirmation)
-
-        await service.deleteFoldorFile([file.path], "ctx-items")
-
-        #expect(FileManager.default.fileExists(atPath: file.path))
-        #expect(confirmation.confirmCalls.count == 1)
-        #expect(confirmation.confirmCalls[0] == [file.path])
-    }
-
-    @Test func deleteProceedsWhenUserConfirms() async throws {
-        let (dir, file) = try makeTempFile()
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let permission = MockPermission()
-        permission.hasAccessResult = true
-        let confirmation = MockConfirmation()
-        confirmation.result = true
-        let service = ActionService(state: MockState(), permission: permission, confirmation: confirmation)
-
-        await service.deleteFoldorFile([file.path], "ctx-items")
-
-        #expect(!FileManager.default.fileExists(atPath: file.path))
-        #expect(confirmation.confirmCalls.count == 1)
-    }
-
-    @Test func optionClickSkipsConfirmation() async throws {
-        let (dir, file) = try makeTempFile()
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let permission = MockPermission()
-        permission.hasAccessResult = true
-        let confirmation = MockConfirmation()
-        let service = ActionService(state: MockState(), permission: permission, confirmation: confirmation)
-
-        await service.deleteFoldorFile([file.path], "ctx-items", optionKeyPressed: true)
-
-        #expect(!FileManager.default.fileExists(atPath: file.path))
-        #expect(confirmation.confirmCalls.isEmpty)
-    }
-
-    @Test func authorizationIsRequestedBeforeConfirmation() async throws {
-        let (dir, file) = try makeTempFile()
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let log = CallLog()
-        let permission = MockPermission()
-        permission.hasAccessResult = false
-        permission.promptResult = file.deletingLastPathComponent()
-        permission.callLog = log
-        let confirmation = MockConfirmation()
-        confirmation.result = true
-        confirmation.callLog = log
-        let service = ActionService(state: MockState(), permission: permission, confirmation: confirmation)
-
-        await service.deleteFoldorFile([file.path], "ctx-items")
-
-        #expect(log.steps == ["permission", "confirmation"])
-        #expect(!FileManager.default.fileExists(atPath: file.path))
-        #expect(confirmation.confirmCalls.count == 1)
-        #expect(confirmation.confirmCalls[0] == [file.path])
-    }
-
-
-    @Test func deleteIsSkippedWhenPromptGrantsUnrelatedDirectory() async throws {
-        let (dir, file) = try makeTempFile()
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let unrelated = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rclick-unrelated-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: unrelated, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: unrelated) }
-
-        let permission = MockPermission()
-        permission.hasAccessResult = false
-        permission.promptResult = unrelated   // 面板返回了无关目录 → 目标目录仍未授权
-        let confirmation = MockConfirmation()
-        let service = ActionService(state: MockState(), permission: permission, confirmation: confirmation)
-
-        await service.deleteFoldorFile([file.path], "ctx-items")
-
-        #expect(FileManager.default.fileExists(atPath: file.path))
-        #expect(confirmation.confirmCalls.isEmpty)
-    }
-
-    @Test func confirmationOnlySeesAuthorizedPaths() async throws {
-        let (dirA, fileA) = try makeTempFile()
-        let (dirB, fileB) = try makeTempFile()
+        let savedAutoOpen = UserDefaults.group.object(forKey: "autoOpenCreatedFile")
+        UserDefaults.group.set(false, forKey: "autoOpenCreatedFile")
         defer {
-            try? FileManager.default.removeItem(at: dirA)
-            try? FileManager.default.removeItem(at: dirB)
+            if let savedAutoOpen {
+                UserDefaults.group.set(savedAutoOpen, forKey: "autoOpenCreatedFile")
+            } else {
+                UserDefaults.group.removeObject(forKey: "autoOpenCreatedFile")
+            }
         }
 
-        let permission = MockPermission()
-        permission.authorizedDirs = [dirA.resolvingSymlinksInPath().path]
-        permission.promptResult = nil          // B 的授权被取消 → B 在确认之前出局
-        let confirmation = MockConfirmation()  // result 默认 true
-        let service = ActionService(state: MockState(), permission: permission, confirmation: confirmation)
+        let finder = MockFinder()
+        let service = ActionService(state: MockState(), permission: MockPermission(), finder: finder)
 
-        await service.deleteFoldorFile([fileA.path, fileB.path], "ctx-items")
+        await service.createFile(rid: "txt", target: [dir.path])
+        await service.createFile(rid: "txt", target: [dir.path])
+        await service.createFile(rid: "txt", target: [dir.path])
 
-        #expect(!FileManager.default.fileExists(atPath: fileA.path))
-        #expect(FileManager.default.fileExists(atPath: fileB.path))
-        #expect(permission.promptCalls.count == 1)          // 非死字段：只为 B 弹了一次
-        #expect(confirmation.confirmCalls == [[fileA.path]]) // 确认框只拿到已授权子集
+        let base = AppLanguageHelper.text(zh: "未命名", en: "Untitled")
+        let expected = [
+            dir.appendingPathComponent("\(base).txt"),
+            dir.appendingPathComponent("\(base)1.txt"),
+            dir.appendingPathComponent("\(base)2.txt"),
+        ]
+        for url in expected {
+            #expect(FileManager.default.fileExists(atPath: url.path))
+        }
+        #expect(finder.selectedCalls == expected.map { [$0] })
+    }
+
+    @Test func downscaledBitmapProducesCompactSingle2xRepresentation() throws {
+        let finderIcon = try #require(FinderAppIcon.image)
+        let compact = finderIcon.downscaledBitmap(to: 18, scale: 2.0)
+        #expect(compact.representations.count == 1)
+        let rep = try #require(compact.representations.first as? NSBitmapImageRep)
+        #expect(rep.pixelsWide == 36)
+        #expect(rep.pixelsHigh == 36)
     }
 
     @Test func appEntityPersistsOpensNewInstance() throws {
@@ -260,5 +159,4 @@ final class ActionServiceTests {
             try service.save(AppConfigData(newFiles: [loaded]))
         }
     }
-
 }

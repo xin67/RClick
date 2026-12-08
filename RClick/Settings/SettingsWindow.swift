@@ -21,6 +21,9 @@ struct SettingsWindow: Scene {
                 .onAppear {
                     onAppear()
                 }
+                .onDisappear {
+                    IconCache.shared.clearCache()
+                }
                 .frame(minWidth: 780, minHeight: 540)
                 .sheet(isPresented: $updateManager.showUpdateSheet) {
                     UpdateView(updateManager: updateManager)

@@ -24,8 +24,9 @@ struct ParityFeaturesTests {
     }
 
     @MainActor
-    private final class StubConfirmation: DeleteConfirmationProviding {
-        func confirmPermanentDelete(paths: [String]) -> Bool { true }
+    private final class StubFinder: FinderInteracting {
+        func selectItems(at urls: [URL]) {}
+        func triggerImmediateDelete(for urls: [URL]) {}
     }
 
     @MainActor
@@ -41,7 +42,7 @@ struct ParityFeaturesTests {
     }
 
     private func makeActionService() -> ActionService {
-        ActionService(state: StubState(), permission: StubPermission(), confirmation: StubConfirmation())
+        ActionService(state: StubState(), permission: StubPermission(), finder: StubFinder())
     }
 
     // MARK: - 1. Context Menu Icon Explicit Appearance Rasterization (Strategy B)

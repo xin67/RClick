@@ -16,5 +16,7 @@
 			<string>externaldrive</string>
 		</dict>
 	</dict>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>RClick 需要控制访达以在原地选中新建文件及触发原生立即删除。</string>
 </dict>
 </plist>
