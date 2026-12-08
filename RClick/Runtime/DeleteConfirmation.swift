@@ -21,7 +21,7 @@ final class AlertDeleteConfirmation: DeleteConfirmationProviding {
 
     func confirmPermanentDelete(paths: [String]) -> Bool {
         NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
+        let alert = NSAlert.finderAlert()
         alert.alertStyle = .warning
         alert.addButton(withTitle: AppLocalization.localized("Delete"))
         alert.addButton(withTitle: AppLocalization.localized("Cancel"))

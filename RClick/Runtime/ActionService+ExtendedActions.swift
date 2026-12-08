@@ -342,7 +342,7 @@ extension ActionService {
         }
 
         guard let appURL = preset.installedAppURL() else {
-            let alert = NSAlert()
+            let alert = NSAlert.finderAlert()
             alert.messageText = AppLanguageHelper.text(zh: "未安装应用", en: "Application Not Installed")
             alert.informativeText = AppLanguageHelper.text(
                 zh: "未在本机找到 \(preset.name)，请确认已安装后重试。",
@@ -371,7 +371,7 @@ extension ActionService {
         guard let firstPath = paths.first else { return }
         guard DevToolsCatalog.isInsideObsidianVault(path: firstPath) else {
             NSApp.activate(ignoringOtherApps: true)
-            let alert = NSAlert()
+            let alert = NSAlert.finderAlert()
             alert.messageText = AppLanguageHelper.text(zh: "无法在 Obsidian 中打开", en: "Cannot Open in Obsidian")
             alert.informativeText = AppLanguageHelper.text(
                 zh: "所选路径不在任何已注册的 Obsidian 知识库（Vault）内：\n\(firstPath)\n\nObsidian 仅支持打开已添加的 Vault 内的文件或目录。",

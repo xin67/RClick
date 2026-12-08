@@ -86,10 +86,9 @@ struct NewFileSettingsTabView: View {
                                         .resizable()
                                         .aspectRatio(contentMode: .fit)
                                         .frame(width: 24, height: 24)
-                                } else if let sysIcon = FileTypeIconProvider.shared.icon(for: item.ext, fallbackSymbol: item.icon) {
-                                    Image(nsImage: sysIcon)
-                                        .resizable()
-                                        .aspectRatio(contentMode: .fit)
+                                } else {
+                                    Image(systemName: FileTypeIconProvider.shared.resolvedSymbolName(for: item.ext, fallbackSymbol: item.icon))
+                                        .font(.system(size: 16))
                                         .frame(width: 20, height: 20)
                                 }
 

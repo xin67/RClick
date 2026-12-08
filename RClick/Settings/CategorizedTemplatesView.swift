@@ -123,10 +123,7 @@ struct CategorizedTemplatesView: View {
     }
 
     private func resolvedSymbol(for item: NewFile) -> String {
-        if NSImage(systemSymbolName: item.icon, accessibilityDescription: nil) != nil {
-            return item.icon
-        }
-        return "doc"
+        FileTypeIconProvider.shared.resolvedSymbolName(for: item.ext, fallbackSymbol: item.icon)
     }
 
     private func setCategoryEnabled(_ enabled: Bool) {

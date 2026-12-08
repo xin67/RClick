@@ -6,137 +6,158 @@
 //
 
 import AppKit
-import UniformTypeIdentifiers
 import OSLog
 
-/// 文件类型图标提供者 - 优先使用系统 App 图标，失败则回退到 SF Symbol
-/// 带内存缓存，避免每次生成菜单都查询 NSWorkspace
-final class FileTypeIconProvider: @unchecked Sendable {
+/// 文件类型图标提供者 - 统一使用 macOS 27 原生单色 SF Symbol，
+/// 通过 `MenuSymbolIcon`（2x Retina RGBA 显式光栅化）实时适配系统浅色 / 深色与高对比度外观。
+nonisolated final class FileTypeIconProvider: @unchecked Sendable {
     static let shared = FileTypeIconProvider()
 
-    /// 菜单项图标尺寸
-    private let iconSize: CGFloat = 18
-
-    /// 内存缓存: [扩展名: NSImage]
-    private var cache: [String: NSImage] = [:]
+    /// 菜单项图标尺寸（与顶级菜单 `MenuSymbolIcon` 保持完全一致的字号与视觉重量）
+    private let menuSymbolPointSize: CGFloat = 14.5
 
     private init() {}
 
     // MARK: - Public API
 
-    /// 根据文件扩展名获取图标（三级降级策略）
+    /// 解析文件扩展名对应的 macOS 原生 SF Symbol 名称。
     /// - Parameters:
     ///   - ext: 文件扩展名（可能带点，如 ".txt"）
-    ///   - fallbackSymbol: 图标名称，可能是旧 PNG 名("icon-file-txt")或新 SF Symbol 名("doc.text")
-    /// - Returns: 图标 NSImage
-    func icon(for ext: String, fallbackSymbol: String = "doc") -> NSImage? {
-        // 0. 内存缓存命中
-        if let cached = cache[ext] {
-            return cached
+    ///   - fallbackSymbol: 配置中记录的图标名称，可能是旧 PNG 名（"icon-file-txt"）或 SF Symbol 名（"doc.text"）
+    /// - Returns: 可用的 SF Symbol 名称
+    func resolvedSymbolName(for ext: String, fallbackSymbol: String = "doc") -> String {
+        let cleanExt = ext.hasPrefix(".") ? String(ext.dropFirst()).lowercased() : ext.lowercased()
+        let trimmed = fallbackSymbol.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 1. 兼容旧版 PNG 名称或占位名 "document"
+        if let mappedLegacy = legacySymbolMap[trimmed] {
+            if NSImage(systemSymbolName: mappedLegacy, accessibilityDescription: nil) != nil {
+                return mappedLegacy
+            }
         }
 
-        // 去掉可能的前导点，后续统一使用无点版本
-        let cleanExt = ext.hasPrefix(".") ? String(ext.dropFirst()) : ext
-
-        // 1. 系统 App 图标（优先）
-        if let icon = workspaceIcon(for: cleanExt) {
-            cache[ext] = icon
-            return icon
+        // 2. 有效且非空、非通用占位的自定义/配置 SF Symbol 优先使用
+        if !trimmed.isEmpty,
+           trimmed != "document",
+           !trimmed.hasPrefix("icon-file-"),
+           NSImage(systemSymbolName: trimmed, accessibilityDescription: nil) != nil {
+            return trimmed
         }
 
-        // 2. 用户 PNG 图标 — 先按约定命名查，再用传入的名称兜底
-        //    约定命名: "icon-file-{ext}" 如 icon-file-txt, icon-file-json
-        let legacyPngName = "icon-file-\(cleanExt)"
-        if let icon = pngIcon(for: legacyPngName) {
-            cache[ext] = icon
-            return icon
-        }
-        //    传入名称兜底（兼容数据库中仍存有旧 PNG 名的数据）
-        if let icon = pngIcon(for: fallbackSymbol) {
-            cache[ext] = icon
-            return icon
+        // 3. 按扩展名匹配默认 macOS 27 原生 SF Symbol
+        if let byExt = extensionSymbolMap[cleanExt],
+           NSImage(systemSymbolName: byExt, accessibilityDescription: nil) != nil {
+            return byExt
         }
 
-        // 3. SF Symbol 回退：先解析旧 PNG 图标名映射，再尝试直接匹配。
-        //    MenuSymbolIcon caches separately for each system appearance.
-        let resolvedSymbol = iconFallbackMap[fallbackSymbol] ?? fallbackSymbol
-        return MenuSymbolIcon.image(named: resolvedSymbol, pointSize: iconSize)
-            ?? MenuSymbolIcon.image(named: "doc", pointSize: iconSize)
+        return "doc"
     }
 
-    /// 清除缓存（菜单配置更新时调用）
+    /// 根据文件扩展名获取适配当前系统深浅色外观的 macOS 原生风格图标。
+    /// - Parameters:
+    ///   - ext: 文件扩展名（可能带点，如 ".txt"）
+    ///   - fallbackSymbol: 图标名称，可能是旧 PNG 名或 SF Symbol 名
+    ///   - isDark: 可选强制深浅色（nil 时自动读取实时系统外观 `SharedAppearanceState`）
+    /// - Returns: 2x Retina RGBA 位图 `NSImage`
+    func icon(for ext: String, fallbackSymbol: String = "doc", isDark: Bool? = nil) -> NSImage? {
+        let symbol = resolvedSymbolName(for: ext, fallbackSymbol: fallbackSymbol)
+        if let isDark {
+            let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            return MenuSymbolIcon.image(named: symbol, pointSize: menuSymbolPointSize, isDark: isDark, highContrast: highContrast)
+                ?? MenuSymbolIcon.image(named: "doc", pointSize: menuSymbolPointSize, isDark: isDark, highContrast: highContrast)
+        }
+        return MenuSymbolIcon.image(named: symbol, pointSize: menuSymbolPointSize)
+            ?? MenuSymbolIcon.image(named: "doc", pointSize: menuSymbolPointSize)
+    }
+
+    /// 清除缓存（外观或菜单配置更新时调用）
     func clearCache() {
-        cache.removeAll()
-    }
-
-    /// 后台预热：批量计算扩展名对应的工作区图标（UTType + NSWorkspace 查询，首次很贵）。
-    /// 只做 icon(for:) 的第 1 级（系统图标）；无专属图标的扩展名留给 png/symbol 兜底。
-    /// 返回结果经主线程 mergeWarmedIcons 合并，避免与菜单构建竞争 cache。
-    func computeWorkspaceIcons(forExts exts: [String]) -> [String: NSImage] {
-        var result: [String: NSImage] = [:]
-        for ext in exts {
-            let cleanExt = ext.hasPrefix(".") ? String(ext.dropFirst()) : ext
-            guard !cleanExt.isEmpty else { continue }
-            let contentType = UTType(filenameExtension: cleanExt) ?? .data
-            let icon = NSWorkspace.shared.icon(for: contentType)
-            // 与 workspaceIcon 相同的判定：拿不到专属图标（通用灰图标）就跳过
-            guard icon !== NSWorkspace.shared.icon(for: .data) else { continue }
-            // Return the workspace image untouched; resizing/drawing happens on main.
-            result[ext] = icon
-        }
-        return result
-    }
-
-    /// 合并后台预热结果（主线程调用）；已有缓存不覆盖
-    func mergeWarmedIcons(_ icons: [String: NSImage]) {
-        for (ext, icon) in icons where cache[ext] == nil {
-            cache[ext] = icon.resized(to: NSSize(width: iconSize, height: iconSize))
-        }
+        MenuSymbolIcon.clearCache()
     }
 
     // MARK: - Private
 
-    private let logger = Logger(subsystem: "RClick.Shared", category: "FileTypeIconProvider")
-
     /// 旧版 PNG 图标名 → SF Symbol 映射（兼容升级用户数据库中的旧数据）
-    private let iconFallbackMap: [String: String] = [
+    private let legacySymbolMap: [String: String] = [
         "icon-file-json": "curlybraces",
-        "icon-file-txt": "doc.text",
-        "icon-file-md": "doc.richtext",
-        "icon-file-docx": "doc.richtext.fill",
-        "icon-file-pptx": "rectangle.on.rectangle.fill",
+        "icon-file-txt": "doc.plaintext",
+        "icon-file-md": "text.document",
+        "icon-file-docx": "doc.richtext",
+        "icon-file-pptx": "play.rectangle",
         "icon-file-xlsx": "tablecells",
-        "document": "doc",
     ]
 
-    /// 通过 NSWorkspace 获取文件类型对应的默认应用图标
-    /// 主线程安全：主 App 在 @MainActor 调用，Extension 在 main thread 调用
-    private func workspaceIcon(for ext: String) -> NSImage? {
-        let contentType = UTType(filenameExtension: ext) ?? .data
-        let icon = NSWorkspace.shared.icon(for: contentType)
-        let genericIcon = NSWorkspace.shared.icon(for: .data)
-
-        if icon === genericIcon {
-            logger.debug("workspaceIcon '\(ext)': no specific app (generic icon)")
-            return nil
-        }
-
-        logger.debug("workspaceIcon '\(ext)': got app icon")
-        return icon.resized(to: NSSize(width: iconSize, height: iconSize))
-    }
-
-    /// 从主 App Bundle 加载 PNG 图标（用户自定义图标）
-    private func pngIcon(for name: String) -> NSImage? {
-        guard let appBundle = Bundle(identifier: "cn.starxin.RClick"),
-              let image = appBundle.image(forResource: name) else {
-            return nil
-        }
-        return image.resized(to: NSSize(width: iconSize, height: iconSize))
-    }
-
+    /// 常见扩展名 → macOS 27 原生 SF Symbol 默认映射
+    private let extensionSymbolMap: [String: String] = [
+        // Office & iWork & WPS
+        "docx": "doc.richtext", "doc": "doc.richtext",
+        "xlsx": "tablecells", "xls": "tablecells",
+        "pptx": "play.rectangle", "ppt": "play.rectangle",
+        "pages": "doc.text.image",
+        "numbers": "chart.bar.doc.horizontal",
+        "key": "play.rectangle",
+        "wps": "doc.text",
+        "et": "tablecells",
+        "dps": "play.rectangle",
+        // Text
+        "txt": "doc.plaintext",
+        "md": "text.document", "markdown": "text.document",
+        "rtf": "richtext.page", "rtfd": "richtext.page",
+        "log": "doc.plaintext", "tex": "doc.richtext",
+        // Programming
+        "py": "chevron.left.forwardslash.chevron.right",
+        "swift": "swift",
+        "js": "chevron.left.forwardslash.chevron.right",
+        "ts": "chevron.left.forwardslash.chevron.right",
+        "c": "chevron.left.forwardslash.chevron.right",
+        "cpp": "chevron.left.forwardslash.chevron.right",
+        "java": "chevron.left.forwardslash.chevron.right",
+        "go": "chevron.left.forwardslash.chevron.right",
+        "rs": "chevron.left.forwardslash.chevron.right",
+        "sh": "terminal", "zsh": "terminal",
+        // Web
+        "html": "globe", "htm": "globe",
+        "css": "paintbrush", "scss": "paintbrush",
+        "vue": "globe", "jsx": "globe", "tsx": "globe",
+        // Data & Config
+        "json": "curlybraces",
+        "yaml": "list.bullet.indent", "yml": "list.bullet.indent",
+        "toml": "gearshape",
+        "xml": "chevron.left.forwardslash.chevron.right",
+        "csv": "tablecells", "tsv": "tablecells",
+        "ini": "slider.horizontal.3",
+        "env": "key",
+    ]
 }
 
-// MARK: - Menu Symbol Icon
+// MARK: - Native macOS Finder App Icon for Alerts
+
+/// Loads the system Finder application icon at runtime so alerts triggered from Finder
+/// match native macOS 27 Finder dialogs instead of displaying RClick's mouse app icon.
+nonisolated enum FinderAppIcon {
+    static let bundleIdentifier = "com.apple.finder"
+    static let fallbackPath = "/System/Library/CoreServices/Finder.app"
+
+    @MainActor
+    static var image: NSImage? {
+        let path = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier)?.path ?? fallbackPath
+        let icon = NSWorkspace.shared.icon(forFile: path)
+        guard icon.size.width > 0 else { return nil }
+        return icon
+    }
+}
+
+extension NSAlert {
+    /// Creates an `NSAlert` styled with the native macOS Finder application icon.
+    @MainActor
+    static func finderAlert() -> NSAlert {
+        let alert = NSAlert()
+        if let finderIcon = FinderAppIcon.image {
+            alert.icon = finderIcon
+        }
+        return alert
+    }
+}
 
 // MARK: - Shared Live System Appearance (App Group File + CFPreferences Fallback)
 

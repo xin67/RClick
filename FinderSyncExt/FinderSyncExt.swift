@@ -264,7 +264,7 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
     }
 
     @MainActor private func showAlert(title: String, message: String) {
-        let alert = NSAlert()
+        let alert = NSAlert.finderAlert()
         alert.messageText = title
         alert.informativeText = message
         alert.addButton(withTitle: AppLocalization.localized("OK"))
@@ -302,7 +302,6 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
     /// 合并，无数据竞争。NSWorkspace.icon(forFile:) 官方文档标注为线程安全。
     private func preloadIcons(for config: MenuConfigPayload) {
         let apps = config.apps + (config.devTools ?? [])
-        let newFiles = config.newFiles
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var warmed: [String: NSImage] = [:]
             for app in apps {
@@ -311,18 +310,12 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
                 let icon = NSWorkspace.shared.icon(forFile: url)
                 if icon.size.width > 0 { warmed[key] = icon }
             }
-            // 新建文件图标：iconProvider 首次构建会同步查询 NSWorkspace（实测首次 30-40ms），
-            // 同样在后台预热，主线程只做合并
-            let warmedFiles = newFiles.isEmpty
-                ? [:]
-                : FileTypeIconProvider.shared.computeWorkspaceIcons(forExts: newFiles.map { $0.ext })
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 for (key, icon) in warmed where self.iconCache[key] == nil {
                     self.iconCache[key] = icon
                 }
-                FileTypeIconProvider.shared.mergeWarmedIcons(warmedFiles)
-                logger.debug("图标预热完成: app \(warmed.count) 项, file \(warmedFiles.count) 项")
+                logger.debug("图标预热完成: app \(warmed.count) 项")
             }
         }
     }

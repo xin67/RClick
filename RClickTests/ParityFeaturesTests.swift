@@ -64,6 +64,38 @@ struct ParityFeaturesTests {
         }
     }
 
+    @Test func allNewFileIconsRenderMonochromeNativeSymbolsInDarkAndLight() throws {
+        FileTypeIconProvider.shared.clearCache()
+        for template in NewFile.all {
+            let symbol = FileTypeIconProvider.shared.resolvedSymbolName(for: template.ext, fallbackSymbol: template.icon)
+            #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, "Invalid SF Symbol \(symbol) for \(template.ext)")
+
+            let darkImg = try #require(FileTypeIconProvider.shared.icon(for: template.ext, fallbackSymbol: template.icon, isDark: true))
+            let lightImg = try #require(FileTypeIconProvider.shared.icon(for: template.ext, fallbackSymbol: template.icon, isDark: false))
+            #expect(darkImg !== lightImg)
+
+            let darkRep = try #require(darkImg.representations.first as? NSBitmapImageRep)
+            let lightRep = try #require(lightImg.representations.first as? NSBitmapImageRep)
+            #expect(maxRGB(in: darkRep) > 0.85, "NewFile dark icon for \(template.ext) should be white")
+            #expect(maxRGB(in: lightRep) < 0.15, "NewFile light icon for \(template.ext) should be black")
+        }
+
+        // Legacy PNG names & placeholder "document" resolve to native SF Symbols
+        #expect(FileTypeIconProvider.shared.resolvedSymbolName(for: ".docx", fallbackSymbol: "icon-file-docx") == "doc.richtext")
+        #expect(FileTypeIconProvider.shared.resolvedSymbolName(for: ".txt", fallbackSymbol: "icon-file-txt") == "doc.plaintext")
+        #expect(FileTypeIconProvider.shared.resolvedSymbolName(for: ".pptx", fallbackSymbol: "document") == "play.rectangle")
+    }
+
+    @Test func finderAlertUsesNativeFinderAppIcon() throws {
+        let finderIcon = try #require(FinderAppIcon.image)
+        #expect(finderIcon.size.width > 0)
+        #expect(finderIcon.size.height > 0)
+
+        let alert = NSAlert.finderAlert()
+        let alertIcon = try #require(alert.icon)
+        #expect(alertIcon.size.width > 0)
+    }
+
     private func maxRGB(in rep: NSBitmapImageRep) -> CGFloat {
         var best: CGFloat = 0
         for y in 0..<rep.pixelsHigh {

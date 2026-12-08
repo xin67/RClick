@@ -117,15 +117,9 @@ struct EditFileTypeSheetView: View {
                     if !icon.isEmpty {
                         HStack {
                             Text(appLocalized: "Preview:")
-                            if let preview = FileTypeIconProvider.shared.icon(for: ext, fallbackSymbol: icon) {
-                                Image(nsImage: preview)
-                                    .resizable()
-                                    .frame(width: 20, height: 20)
-                            } else {
-                                Image(systemName: "doc")
-                                    .resizable()
-                                    .frame(width: 20, height: 20)
-                            }
+                            Image(systemName: FileTypeIconProvider.shared.resolvedSymbolName(for: ext, fallbackSymbol: icon))
+                                .font(.system(size: 16))
+                                .frame(width: 20, height: 20)
                         }
                     }
                 } header: {

@@ -263,18 +263,18 @@ extension NewFile {
     // Office
     static let docx = NewFile(ext: ".docx", name: "Word 文档", enabled: true, idx: 0, icon: "doc.richtext", id: "docx")
     static let xlsx = NewFile(ext: ".xlsx", name: "Excel 表格", enabled: true, idx: 1, icon: "tablecells", id: "xlsx")
-    static let pptx = NewFile(ext: ".pptx", name: "PowerPoint 演示", enabled: true, idx: 2, icon: "rectangle.on.rectangle", id: "pptx")
-    static let pages = NewFile(ext: ".pages", name: "Pages 文稿", enabled: false, idx: 3, icon: "doc.richtext", id: "pages")
-    static let numbers = NewFile(ext: ".numbers", name: "Numbers 表格", enabled: false, idx: 4, icon: "tablecells", id: "numbers")
-    static let key = NewFile(ext: ".key", name: "Keynote 演示", enabled: false, idx: 5, icon: "rectangle.on.rectangle", id: "key")
+    static let pptx = NewFile(ext: ".pptx", name: "PowerPoint 演示", enabled: true, idx: 2, icon: "play.rectangle", id: "pptx")
+    static let pages = NewFile(ext: ".pages", name: "Pages 文稿", enabled: false, idx: 3, icon: "doc.text.image", id: "pages")
+    static let numbers = NewFile(ext: ".numbers", name: "Numbers 表格", enabled: false, idx: 4, icon: "chart.bar.doc.horizontal", id: "numbers")
+    static let key = NewFile(ext: ".key", name: "Keynote 演示", enabled: false, idx: 5, icon: "play.rectangle", id: "key")
     static let wps = NewFile(ext: ".wps", name: "WPS 文字", enabled: true, idx: 6, icon: "doc.text", id: "wps")
     static let et = NewFile(ext: ".et", name: "WPS 表格", enabled: true, idx: 7, icon: "tablecells", id: "et")
-    static let dps = NewFile(ext: ".dps", name: "WPS 演示", enabled: true, idx: 8, icon: "rectangle.on.rectangle", id: "dps")
+    static let dps = NewFile(ext: ".dps", name: "WPS 演示", enabled: true, idx: 8, icon: "play.rectangle", id: "dps")
 
     // Text
-    static let txt = NewFile(ext: ".txt", name: "纯文本", enabled: true, idx: 9, icon: "doc.text", id: "txt")
-    static let md = NewFile(ext: ".md", name: "Markdown", enabled: true, idx: 10, icon: "doc.richtext", id: "md")
-    static let rtf = NewFile(ext: ".rtf", name: "富文本", enabled: false, idx: 11, icon: "doc.plaintext", id: "rtf")
+    static let txt = NewFile(ext: ".txt", name: "纯文本", enabled: true, idx: 9, icon: "doc.plaintext", id: "txt")
+    static let md = NewFile(ext: ".md", name: "Markdown", enabled: true, idx: 10, icon: "text.document", id: "md")
+    static let rtf = NewFile(ext: ".rtf", name: "富文本", enabled: false, idx: 11, icon: "richtext.page", id: "rtf")
 
     // Programming
     static let py = NewFile(ext: ".py", name: "Python", enabled: false, idx: 12, icon: "chevron.left.forwardslash.chevron.right", id: "py")

@@ -167,6 +167,31 @@ class SharedDataManager {
             Self.logger.info("已补齐默认文件类型: \(missingFileTypes.count) 项")
         }
 
+        // 升级旧版内置模板的默认图标至 macOS 27 原生 SF Symbol（仅替换未自定义的旧默认值，保留用户手改图标）
+        let defaultFileIcons = Dictionary(uniqueKeysWithValues: defaultFileTypes.map { ($0.id, $0.icon) })
+        let legacyBuiltInDefaults: [String: Set<String>] = [
+            "docx": ["icon-file-docx", "document"],
+            "xlsx": ["icon-file-xlsx", "document"],
+            "pptx": ["icon-file-pptx", "rectangle.on.rectangle", "document"],
+            "pages": ["doc.richtext", "document"],
+            "numbers": ["tablecells", "document"],
+            "key": ["rectangle.on.rectangle", "document"],
+            "dps": ["rectangle.on.rectangle", "document"],
+            "txt": ["icon-file-txt", "doc.text", "document"],
+            "md": ["icon-file-md", "doc.richtext", "document"],
+            "rtf": ["doc.plaintext", "document"],
+            "json": ["icon-file-json", "document"],
+        ]
+        for fileType in existingFileTypes {
+            guard let targetIcon = defaultFileIcons[fileType.id],
+                  fileType.icon != targetIcon else { continue }
+            if legacyBuiltInDefaults[fileType.id]?.contains(fileType.icon) == true
+                || fileType.icon.hasPrefix("icon-file-")
+                || fileType.icon == "document" {
+                fileType.icon = targetIcon
+            }
+        }
+
         let appDescriptor = FetchDescriptor<AppEntity>()
         let appCount = try? context.fetchCount(appDescriptor)
 

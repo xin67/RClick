@@ -179,7 +179,7 @@ final class ActionService {
         var fileURLs: [URL] = []
 
         if trigger == "ctx-container" {
-            let alert = NSAlert()
+            let alert = NSAlert.finderAlert()
             alert.messageText = AppLocalization.localized("Warning")
             alert.informativeText = AppLocalization.localized("The current folder cannot be shared. Please select files or subfolders instead.")
             alert.alertStyle = .warning
@@ -193,7 +193,7 @@ final class ActionService {
             logger.info("airdrop path \(decodedPath)")
 
             if Utils.isProtectedFolder(decodedPath) {
-                let alert = NSAlert()
+                let alert = NSAlert.finderAlert()
                 alert.messageText = AppLocalization.localized("Warning")
                 alert.informativeText = String(format: AppLocalization.localized("Protected system folders cannot be shared: %@"), decodedPath)
                 alert.alertStyle = .warning
@@ -207,7 +207,7 @@ final class ActionService {
             if fm.fileExists(atPath: decodedPath, isDirectory: &isDir) {
                 if isDir.boolValue {
                     logger.warning("不能通过 AirDrop 分享文件夹：\(decodedPath)")
-                    let alert = NSAlert()
+                    let alert = NSAlert.finderAlert()
                     alert.messageText = AppLocalization.localized("Notice")
                     alert.informativeText = String(format: AppLocalization.localized("Folders cannot be shared via AirDrop: %@"), decodedPath)
                     alert.alertStyle = .informational
@@ -359,7 +359,7 @@ final class ActionService {
         let fm = FileManager.default
 
         if trigger == "ctx-container" {
-            let alert = NSAlert()
+            let alert = NSAlert.finderAlert()
             alert.messageText = AppLocalization.localized("Warning")
             alert.informativeText = AppLocalization.localized("The current folder cannot be deleted. Please select files or subfolders instead.")
             alert.alertStyle = .warning
@@ -373,7 +373,7 @@ final class ActionService {
             let decodedPath = item.removingPercentEncoding ?? item
 
             if Utils.isProtectedFolder(decodedPath) {
-                let alert = NSAlert()
+                let alert = NSAlert.finderAlert()
                 alert.messageText = AppLocalization.localized("Warning")
                 alert.informativeText = String(format: AppLocalization.localized("Protected system folders cannot be deleted: %@"), decodedPath)
                 alert.alertStyle = .warning
@@ -570,7 +570,7 @@ final class ActionService {
         }
         defaults.set(true, forKey: Key.didShowRenamePermissionHint)
 
-        let alert = NSAlert()
+        let alert = NSAlert.finderAlert()
         alert.messageText = AppLocalization.localized("Auto-Rename Needs Permission")
         alert.informativeText = String(
             format: AppLocalization.localized(
