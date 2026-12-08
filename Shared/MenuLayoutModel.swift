@@ -120,11 +120,58 @@ nonisolated enum TopLevelMenuItemID: String, Codable, CaseIterable, Identifiable
             return false
         }
     }
+
+    /// Context types where this action is structurally applicable.
+    var applicableContexts: Set<MenuContextKind> {
+        switch self {
+        case .moveTo, .copyTo, .copyFileName, .archive, .airdrop, .sendAliasDesktop, .deleteDirect:
+            return MenuContextKind.selectionKinds
+        case .setWallpaper, .convertImage:
+            return [.image]
+        case .newFile, .copyPath, .goTo, .openApp, .openTerminal, .cutPaste, .devTools:
+            return Set(MenuContextKind.allCases)
+        }
+    }
+
+    /// Recommended default context types for this menu item.
+    var defaultContexts: Set<MenuContextKind> {
+        switch self {
+        case .newFile:
+            return [.blank, .folder]
+        case .moveTo, .copyTo, .copyFileName, .archive, .deleteDirect:
+            return MenuContextKind.selectionKinds
+        case .copyPath, .cutPaste:
+            return Set(MenuContextKind.allCases)
+        case .goTo:
+            return [.blank]
+        case .openApp:
+            return [.blank, .folder, .image, .document, .text, .code, .media, .other]
+        case .airdrop:
+            return MenuContextKind.selectionKinds.subtracting([.application])
+        case .sendAliasDesktop:
+            return [.folder, .application, .document]
+        case .setWallpaper, .convertImage:
+            return [.image]
+        case .openTerminal:
+            return [.blank, .folder, .code]
+        case .devTools:
+            return [.blank, .folder, .text, .code]
+        }
+    }
 }
 
 nonisolated struct TopLevelMenuEntry: Codable, Identifiable, Equatable, Sendable {
     var id: TopLevelMenuItemID
     var enabled: Bool
+    var contexts: [MenuContextKind]? = nil
+
+    var effectiveContexts: Set<MenuContextKind> {
+        (contexts.map(Set.init) ?? id.defaultContexts).intersection(id.applicableContexts)
+    }
+
+    func isVisible(in kinds: Set<MenuContextKind>) -> Bool {
+        !kinds.isEmpty && kinds.isSubset(of: effectiveContexts)
+    }
 
     static let defaults: [TopLevelMenuEntry] = TopLevelMenuItemID.allCases.map {
         TopLevelMenuEntry(id: $0, enabled: $0.defaultEnabled)
@@ -359,8 +406,130 @@ nonisolated enum FileTemplateCategory: String, Codable, CaseIterable, Identifiab
         "env": .dataConfig, "conf": .dataConfig, "plist": .dataConfig, "properties": .dataConfig,
     ]
 
-    static func category(forExtension ext: String) -> FileTemplateCategory {
+    static func knownCategory(forExtension ext: String) -> FileTemplateCategory? {
         let clean = ext.hasPrefix(".") ? String(ext.dropFirst()).lowercased() : ext.lowercased()
-        return extensionToCategory[clean] ?? .text
+        return extensionToCategory[clean]
+    }
+
+    static func category(forExtension ext: String) -> FileTemplateCategory {
+        knownCategory(forExtension: ext) ?? .text
+    }
+}
+
+// MARK: - Context-Aware File Type Classification
+
+nonisolated enum MenuContextKind: String, Codable, CaseIterable, Identifiable, Sendable {
+    case blank
+    case folder
+    case image
+    case document
+    case text
+    case code
+    case archive
+    case media
+    case application
+    case other
+
+    var id: String { rawValue }
+
+    var localizedTitle: String {
+        switch self {
+        case .blank: return AppLanguageHelper.text(zh: "空白处", en: "Blank")
+        case .folder: return AppLanguageHelper.text(zh: "文件夹", en: "Folder")
+        case .image: return AppLanguageHelper.text(zh: "图片", en: "Image")
+        case .document: return AppLanguageHelper.text(zh: "文档", en: "Docs")
+        case .text: return AppLanguageHelper.text(zh: "文本", en: "Text")
+        case .code: return AppLanguageHelper.text(zh: "代码", en: "Code")
+        case .archive: return AppLanguageHelper.text(zh: "压缩包", en: "Archive")
+        case .media: return AppLanguageHelper.text(zh: "音视频", en: "Media")
+        case .application: return AppLanguageHelper.text(zh: "应用", en: "App")
+        case .other: return AppLanguageHelper.text(zh: "其他", en: "Other")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .blank: return "rectangle.dashed"
+        case .folder: return "folder"
+        case .image: return "photo"
+        case .document: return "doc.richtext"
+        case .text: return "doc.text"
+        case .code: return "chevron.left.forwardslash.chevron.right"
+        case .archive: return "archivebox"
+        case .media: return "play.rectangle"
+        case .application: return "app"
+        case .other: return "doc"
+        }
+    }
+
+    static let selectionKinds: Set<MenuContextKind> = Set(allCases).subtracting([.blank])
+
+    private static let extraImageExtensions: Set<String> = [
+        "svg", "psd", "dng", "raw", "cr2", "cr3", "nef", "arw", "avif"
+    ]
+
+    private static let archiveExtensions: Set<String> = [
+        "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "tbz",
+        "xz", "txz", "zst", "lz4", "cab", "dmg", "iso"
+    ]
+
+    private static let mediaExtensions: Set<String> = [
+        "mp3", "m4a", "aac", "wav", "aiff", "aif", "flac", "ogg", "opus", "wma",
+        "mp4", "m4v", "mov", "mkv", "avi", "webm", "wmv", "flv", "3gp", "mpg", "mpeg"
+    ]
+
+    private static let extraDocumentExtensions: Set<String> = [
+        "pdf", "epub", "odt", "ods", "odp"
+    ]
+
+    static func classify(_ url: URL) -> MenuContextKind {
+        let ext = url.pathExtension.lowercased()
+
+        // 1. Application bundles
+        if ext == "app" {
+            return .application
+        }
+        // 2. Images (checked before web/code so .svg is classified as image)
+        if ImageConvertFormat.supportedInputExtensions.contains(ext) || extraImageExtensions.contains(ext) {
+            return .image
+        }
+        // 3. Archives & disk images
+        if archiveExtensions.contains(ext) {
+            return .archive
+        }
+        // 4. Audio & video media
+        if mediaExtensions.contains(ext) {
+            return .media
+        }
+        // 5. Office & rich documents (including .pages/.numbers/.key package bundles)
+        let knownCat = ext.isEmpty ? nil : FileTemplateCategory.knownCategory(forExtension: ext)
+        if knownCat == .office || extraDocumentExtensions.contains(ext) {
+            return .document
+        }
+        // 6. Plain/rich text (including .rtfd package bundles)
+        if knownCat == .text || ext == "rtfd" {
+            return .text
+        }
+        // 7. Code, web, data & config
+        if let knownCat, knownCat == .programming || knownCat == .web || knownCat == .dataConfig {
+            return .code
+        }
+        // 8. Directory fallback (sandbox-safe resource query)
+        if url.hasDirectoryPath {
+            return .folder
+        }
+        let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory
+        if isDirectory == true {
+            return .folder
+        }
+        if isDirectory == nil && ext.isEmpty {
+            return .folder
+        }
+        return .other
+    }
+
+    static func kinds(for urls: [URL]) -> Set<MenuContextKind> {
+        guard !urls.isEmpty else { return [.blank] }
+        return Set(urls.map(classify))
     }
 }

@@ -158,6 +158,33 @@ class AppState: ObservableObject, ActionStateProviding {
         saveTopLevelMenu()
     }
 
+    func isTopLevelContextEnabled(_ id: TopLevelMenuItemID, _ kind: MenuContextKind) -> Bool {
+        guard let entry = topLevelMenu.first(where: { $0.id == id }) else {
+            return id.defaultContexts.intersection(id.applicableContexts).contains(kind)
+        }
+        return entry.effectiveContexts.contains(kind)
+    }
+
+    func setTopLevelContext(_ id: TopLevelMenuItemID, _ kind: MenuContextKind, enabled: Bool) {
+        guard let idx = topLevelMenu.firstIndex(where: { $0.id == id }) else { return }
+        var updated = topLevelMenu[idx].effectiveContexts
+        if enabled {
+            updated.insert(kind)
+        } else {
+            updated.remove(kind)
+        }
+        updated = updated.intersection(id.applicableContexts)
+        topLevelMenu[idx].contexts = MenuContextKind.allCases.filter { updated.contains($0) }
+        saveTopLevelMenu()
+    }
+
+    func resetTopLevelContexts() {
+        for idx in topLevelMenu.indices {
+            topLevelMenu[idx].contexts = nil
+        }
+        saveTopLevelMenu()
+    }
+
     // MARK: - Developer Tools Preferences
 
     private static func loadDevToolPreferences() -> [DevToolPreference] {

@@ -19,6 +19,9 @@ struct MenuOrderSettingsView: View {
                     Text(AppLanguageHelper.text(zh: "拖动调整右键菜单项的显示顺序，使用开关控制显示或隐藏。", en: "Drag to reorder Finder context menu items and toggle visibility."))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                    Text(AppLanguageHelper.text(zh: "按文件类型的显示规则请在「按类型显示」中设置。", en: "Configure per-file-type visibility rules in 'Show by Type'."))
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
                 }
                 Spacer()
                 Button(AppLanguageHelper.text(zh: "恢复默认", en: "Reset Default")) {

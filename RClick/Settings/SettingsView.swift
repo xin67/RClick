@@ -20,6 +20,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
     case openApps
     case devTools
     case menuOrder
+    case contextRules
     case help
     case about
 
@@ -38,6 +39,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         case .openApps: return AppLanguageHelper.text(zh: "打开应用", en: "Open With")
         case .devTools: return AppLanguageHelper.text(zh: "开发者工具", en: "Developer Tools")
         case .menuOrder: return AppLanguageHelper.text(zh: "菜单顺序", en: "Menu Order")
+        case .contextRules: return AppLanguageHelper.text(zh: "按类型显示", en: "Show by Type")
         case .help: return AppLanguageHelper.text(zh: "使用说明", en: "Help")
         case .about: return AppLanguageHelper.text(zh: "关于", en: "About")
         }
@@ -56,6 +58,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         case .openApps: return "app.badge.checkmark"
         case .devTools: return "hammer"
         case .menuOrder: return "list.bullet"
+        case .contextRules: return "line.3.horizontal.decrease.circle"
         case .help: return "doc.text"
         case .about: return "info.circle"
         }
@@ -66,7 +69,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
     ]
 
     static let toolTabs: [SidebarTab] = [
-        .commonDirs, .goTo, .openApps, .devTools, .menuOrder
+        .commonDirs, .goTo, .openApps, .devTools, .menuOrder, .contextRules
     ]
 
     static let helpTabs: [SidebarTab] = [
@@ -188,6 +191,8 @@ struct SettingsView: View {
                 DevToolsSettingsView()
             case .menuOrder:
                 MenuOrderSettingsView()
+            case .contextRules:
+                MenuContextRulesView()
             case .help:
                 HelpAndMaintenanceView()
             case .about:

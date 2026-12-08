@@ -646,12 +646,15 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
         let selectedItems = FIFinderSyncController.default().selectedItemURLs() ?? []
         let selectedPaths = selectedItems.map { $0.path }
         let hasSelection = !selectedPaths.isEmpty && currentMenuKind == .contextualMenuForItems
+        let contextKinds: Set<MenuContextKind> = hasSelection ? MenuContextKind.kinds(for: selectedItems) : [.blank]
+        logger.info("菜单上下文: \(contextKinds.map(\.rawValue).sorted(), privacy: .public)")
         let imageSelection = selectedPaths.filter { ImageConvertFormat.isImageFile(path: $0) }
         let isSingleImage = selectedPaths.count == 1 && imageSelection.count == 1
         let allZip = hasSelection && selectedPaths.allSatisfy { ImageConvertFormat.isArchiveFile(path: $0) }
         let cutPaths = CutClipboard.getPaths()
 
         for entry in entries where entry.enabled {
+            if entry.id != .cutPaste, !entry.isVisible(in: contextKinds) { continue }
             switch entry.id {
             case .newFile:
                 guard !config.newFiles.isEmpty else { continue }
@@ -827,7 +830,7 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
                 ))
 
             case .cutPaste:
-                if hasSelection {
+                if hasSelection && entry.isVisible(in: contextKinds) {
                     menu.addItem(makeDispatchedItem(
                         title: AppLanguageHelper.text(zh: "剪切", en: "Cut"),
                         symbol: "scissors",
@@ -835,7 +838,9 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
                         enabled: true
                     ))
                 }
-                if !cutPaths.isEmpty {
+                let canPasteInBlank = contextKinds == [.blank] && entry.effectiveContexts.contains(.blank)
+                let canPasteInSingleFolder = contextKinds == [.folder] && selectedPaths.count == 1 && entry.effectiveContexts.contains(.folder)
+                if !cutPaths.isEmpty && (canPasteInBlank || canPasteInSingleFolder) {
                     let pasteTitle = AppLanguageHelper.text(
                         zh: "粘贴到此处 (\(cutPaths.count) 项)",
                         en: "Paste Here (\(cutPaths.count))"
